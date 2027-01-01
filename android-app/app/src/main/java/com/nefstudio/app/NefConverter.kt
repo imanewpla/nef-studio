@@ -28,13 +28,17 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class ResizePreset {
     ORIGINAL,
@@ -52,7 +56,8 @@ data class ConvertSettings(
     val beautyLevel: Int = 0,
     val slimFace: Int = 0,
     val bigEyes: Int = 0,
-    val chinReshape: Int = 0
+    val chinReshape: Int = 0,
+    val slimNose: Int = 0
 )
 
 data class ConvertResult(
@@ -68,7 +73,8 @@ data class ConvertResult(
     val beautyLevel: Int = 0,
     val slimFace: Int = 0,
     val bigEyes: Int = 0,
-    val chinReshape: Int = 0
+    val chinReshape: Int = 0,
+    val slimNose: Int = 0
 )
 
 private data class DetectedFaces(
@@ -76,23 +82,12 @@ private data class DetectedFaces(
     val invScale: Float
 )
 
-private sealed class WarpOp {
-    data class Translate(
-        val cx: Float,
-        val cy: Float,
-        val mx: Float,
-        val my: Float,
-        val rSq: Float,
-        val mSq: Float
-    ) : WarpOp()
-
-    data class Magnify(
-        val cx: Float,
-        val cy: Float,
-        val rSq: Float,
-        val strength: Float
-    ) : WarpOp()
-}
+private data class EyeMagnifyOp(
+    val cx: Float,
+    val cy: Float,
+    val rSq: Float,
+    val strength: Float
+)
 
 object NefConverter {
 
@@ -194,19 +189,22 @@ object NefConverter {
             val slimFace = settings.slimFace.coerceIn(0, 100)
             val bigEyes = settings.bigEyes.coerceIn(0, 100)
             val chinReshape = settings.chinReshape.coerceIn(0, 100)
+            val slimNose = settings.slimNose.coerceIn(0, 100)
             val beautyLevel = settings.beautyLevel.coerceIn(0, 100)
 
             // 6. Run ML Kit face contour detection once when beauty or reshaping is enabled
-            val detected = if (slimFace > 0 || bigEyes > 0 || chinReshape > 0 || beautyLevel > 0) {
+            val detected = if (slimFace > 0 || bigEyes > 0 || chinReshape > 0 || slimNose > 0 || beautyLevel > 0) {
                 runCatching { detectFaces(bitmap) }.getOrNull()
             } else {
                 null
             }
 
-            // 7. High-precision per-pixel ROI inverse Liquify face reshaping (zero coarse mesh kinks)
-            if ((slimFace > 0 || bigEyes > 0 || chinReshape > 0) && detected != null && detected.faces.isNotEmpty()) {
+            // 7. Thin-Plate Spline (TPS) continuous face sculpting (zero dents/notches)
+            if ((slimFace > 0 || bigEyes > 0 || chinReshape > 0 || slimNose > 0) &&
+                detected != null && detected.faces.isNotEmpty()
+            ) {
                 val reshaped = runCatching {
-                    applyFaceReshape(bitmap, detected, slimFace, bigEyes, chinReshape)
+                    applyFaceReshape(bitmap, detected, slimFace, bigEyes, chinReshape, slimNose)
                 }.getOrDefault(bitmap)
                 if (reshaped !== bitmap) {
                     bitmap.recycle()
@@ -214,7 +212,7 @@ object NefConverter {
                 }
             }
 
-            // 8. High-precision face-contour-masked separable bilateral beauty filter
+            // 8. Face-contour-masked separable bilateral beauty + 3D Dodge & Burn
             if (beautyLevel > 0) {
                 val beautified = runCatching {
                     applyBeautyFilter(bitmap, detected, beautyLevel)
@@ -284,7 +282,8 @@ object NefConverter {
                 beautyLevel = beautyLevel,
                 slimFace = slimFace,
                 bigEyes = bigEyes,
-                chinReshape = chinReshape
+                chinReshape = chinReshape,
+                slimNose = slimNose
             )
         } finally {
             tempRaw.delete()
@@ -324,20 +323,23 @@ object NefConverter {
     }
 
     /**
-     * High-precision per-pixel ROI inverse Liquify face reshaping with bilinear interpolation.
-     * Eliminates coarse mesh kinks, respects head tilt via centroid vectors, and never pinches mouth/nose.
+     * Regularized Thin-Plate Spline (TPS) continuous face sculpting:
+     * Produces silky-smooth oval/V-line jawlines, refined chin proportions, and slimmer nose wings
+     * with ZERO localized dents, notches, or mouth pinching.
      */
     private fun applyFaceReshape(
         src: Bitmap,
         detected: DetectedFaces,
         slimFace: Int,
         bigEyes: Int,
-        chinReshape: Int
+        chinReshape: Int,
+        slimNose: Int
     ): Bitmap {
         val slim = slimFace / 100f
         val eyesAmt = bigEyes / 100f
         val chin = chinReshape / 100f
-        if (slim <= 0f && eyesAmt <= 0f && chin <= 0f) return src
+        val noseAmt = slimNose / 100f
+        if (slim <= 0f && eyesAmt <= 0f && chin <= 0f && noseAmt <= 0f) return src
 
         val w = src.width
         val h = src.height
@@ -355,107 +357,167 @@ object NefConverter {
             val fw = box.width() * invScale
             val fh = box.height() * invScale
 
-            val pad = (max(fw, fh) * 0.25f).roundToInt()
+            val pad = (max(fw, fh) * 0.35f).roundToInt()
             val x0 = max(0, fx.roundToInt() - pad)
             val y0 = max(0, fy.roundToInt() - pad)
             val x1 = min(w, (fx + fw).roundToInt() + pad)
             val y1 = min(h, (fy + fh).roundToInt() + pad)
             val rw = x1 - x0
             val rh = y1 - y0
-            if (rw < 16 || rh < 16) continue
+            if (rw < 24 || rh < 24) continue
 
-            val ops = mutableListOf<WarpOp>()
             val faceContour = face.getContour(FaceContour.FACE)?.points
+            if (faceContour == null || faceContour.size < 30) continue
 
-            // True face center in ROI coordinates (respects head tilt)
-            var faceCx = fx + fw * 0.5f - x0
-            var faceCy = fy + fh * 0.55f - y0
-            if (faceContour != null && faceContour.size >= 30) {
-                var sx = 0f
-                var sy = 0f
-                for (pt in faceContour) {
-                    sx += pt.x * invScale - x0
-                    sy += pt.y * invScale - y0
+            val srcCtrl = mutableListOf<PointF>()
+            val dstCtrl = mutableListOf<PointF>()
+
+            fun addAnchor(px: Float, py: Float) {
+                srcCtrl.add(PointF(px, py))
+                dstCtrl.add(PointF(px, py))
+            }
+
+            // 1. Fixed ROI border ring (keeps background, outer hair, hands 100% locked)
+            for (k in 0..4) {
+                val tx = (rw - 1) * (k / 4f)
+                addAnchor(tx, 0f)
+                addAnchor(tx, (rh - 1).toFloat())
+            }
+            for (k in 1..3) {
+                val ty = (rh - 1) * (k / 4f)
+                addAnchor(0f, ty)
+                addAnchor((rw - 1).toFloat(), ty)
+            }
+
+            // 2. Fixed internal feature anchors (eyes, nose bridge, mouth — prevents pinching!)
+            val anchorContours = intArrayOf(
+                FaceContour.NOSE_BRIDGE,
+                FaceContour.UPPER_LIP_TOP,
+                FaceContour.LOWER_LIP_BOTTOM,
+                FaceContour.LEFT_EYE,
+                FaceContour.RIGHT_EYE
+            )
+            for (cid in anchorContours) {
+                val pts = face.getContour(cid)?.points ?: continue
+                val step = max(1, pts.size / 4)
+                var idx = 0
+                while (idx < pts.size) {
+                    addAnchor(pts[idx].x * invScale - x0, pts[idx].y * invScale - y0)
+                    idx += step
                 }
-                faceCx = sx / faceContour.size
-                faceCy = sy / faceContour.size
             }
 
-            fun addPullTowardCenter(px: Float, py: Float, amount: Float, radius: Float) {
-                val vx = faceCx - px
-                val vy = faceCy - py
-                val len = hypot(vx.toDouble(), vy.toDouble()).toFloat().coerceAtLeast(1f)
-                val mx = (vx / len) * amount
-                val my = (vy / len) * amount
-                ops.add(WarpOp.Translate(px, py, mx, my, radius * radius, mx * mx + my * my))
-            }
+            // 3. Face axis (forehead top index 0 -> chin tip index 18) to respect head tilt
+            val topPt = PointF(faceContour[0].x * invScale - x0, faceContour[0].y * invScale - y0)
+            val chinPt = PointF(faceContour[18].x * invScale - x0, faceContour[18].y * invScale - y0)
+            val axisVx = chinPt.x - topPt.x
+            val axisVy = chinPt.y - topPt.y
+            val axisLen = hypot(axisVx.toDouble(), axisVy.toDouble()).toFloat().coerceAtLeast(1f)
+            val axisUx = axisVx / axisLen
+            val axisUy = axisVy / axisLen
 
-            // 1. Slim Face: gentle outer-cheek/jawline pull along centroid vector (never pinches nose/mouth)
-            if (slim > 0f) {
-                val shift = fw * 0.045f * slim
-                if (faceContour != null && faceContour.size >= 30) {
-                    val indices = intArrayOf(9, 12, 24, 27)
-                    val radii = floatArrayOf(fw * 0.22f, fw * 0.20f, fw * 0.20f, fw * 0.22f)
-                    for (k in indices.indices) {
-                        val pt = faceContour[indices[k]]
-                        addPullTowardCenter(pt.x * invScale - x0, pt.y * invScale - y0, shift, radii[k])
+            // 4. Continuous 36-point jawline & chin sculpting (smooth bell curves -> ZERO dents!)
+            val nOval = faceContour.size
+            for (i in 0 until nOval) {
+                // Sample every 2nd point on upper forehead, every point on cheeks/jaw/chin for crisp TPS
+                val symPos = min(i, nOval - i).toFloat() / (nOval / 2f)
+                if (symPos < 0.30f && i % 2 != 0) continue
+
+                val px = faceContour[i].x * invScale - x0
+                val py = faceContour[i].y * invScale - y0
+                var qx = px
+                var qy = py
+
+                if (symPos > 0.30f) {
+                    val proj = (px - topPt.x) * axisUx + (py - topPt.y) * axisUy
+                    val midX = topPt.x + axisUx * proj
+                    val midY = topPt.y + axisUy * proj
+                    val inX = midX - px
+                    val inY = midY - py
+                    val inLen = hypot(inX.toDouble(), inY.toDouble()).toFloat().coerceAtLeast(1f)
+                    val inUx = inX / inLen
+                    val inUy = inY / inLen
+
+                    if (slim > 0f && symPos < 0.96f) {
+                        val tSlim = (symPos - 0.30f) / 0.66f
+                        val wSlim = sin(PI * tSlim).toFloat().coerceAtLeast(0f).pow(1.35f)
+                        val shift = fw * 0.068f * slim * wSlim
+                        qx += inUx * shift
+                        qy += inUy * shift
                     }
-                } else {
-                    addPullTowardCenter(fx + fw * 0.08f - x0, fy + fh * 0.62f - y0, shift, fw * 0.22f)
-                    addPullTowardCenter(fx + fw * 0.92f - x0, fy + fh * 0.62f - y0, shift, fw * 0.22f)
-                    addPullTowardCenter(fx + fw * 0.16f - x0, fy + fh * 0.79f - y0, shift * 0.9f, fw * 0.20f)
-                    addPullTowardCenter(fx + fw * 0.84f - x0, fy + fh * 0.79f - y0, shift * 0.9f, fw * 0.20f)
+
+                    if (chin > 0f && symPos > 0.58f) {
+                        val tChin = (symPos - 0.58f) / 0.42f
+                        val wTaper = sin(PI * min(1f, tChin * 1.15f)).toFloat().coerceAtLeast(0f).pow(1.2f)
+                        val taper = fw * 0.055f * chin * wTaper
+                        qx += inUx * taper
+                        qy += inUy * taper
+
+                        val wLift = tChin.pow(2.2f)
+                        val lift = fh * 0.032f * chin * wLift
+                        qx -= axisUx * lift
+                        qy -= axisUy * lift
+                    }
+                }
+
+                srcCtrl.add(PointF(px, py))
+                dstCtrl.add(PointF(qx, qy))
+            }
+
+            // 5. Slim Nose (pull left & right alar wings gently toward nose bottom center)
+            if (noseAmt > 0f) {
+                val noseBottom = face.getContour(FaceContour.NOSE_BOTTOM)?.points
+                if (noseBottom != null && noseBottom.size >= 3) {
+                    val tipPt = noseBottom[noseBottom.size / 2]
+                    val tipX = tipPt.x * invScale - x0
+                    val tipY = tipPt.y * invScale - y0
+                    for (wing in listOf(noseBottom.first(), noseBottom.last())) {
+                        val wx = wing.x * invScale - x0
+                        val wy = wing.y * invScale - y0
+                        val vx = tipX - wx
+                        val vy = tipY - wy
+                        val vLen = hypot(vx.toDouble(), vy.toDouble()).toFloat().coerceAtLeast(1f)
+                        val shift = fw * 0.022f * noseAmt
+                        srcCtrl.add(PointF(wx, wy))
+                        dstCtrl.add(PointF(wx + (vx / vLen) * shift, wy + (vy / vLen) * shift))
+                    }
                 }
             }
 
-            // 2. V-Line Chin: gently taper ONLY lower jaw corners inward (never push chin up into mouth)
-            if (chin > 0f) {
-                val chinShift = fw * 0.040f * chin
-                if (faceContour != null && faceContour.size >= 22) {
-                    val rChin = faceContour[15]
-                    val lChin = faceContour[21]
-                    addPullTowardCenter(rChin.x * invScale - x0, rChin.y * invScale - y0, chinShift, fw * 0.18f)
-                    addPullTowardCenter(lChin.x * invScale - x0, lChin.y * invScale - y0, chinShift, fw * 0.18f)
-                } else {
-                    addPullTowardCenter(fx + fw * 0.26f - x0, fy + fh * 0.91f - y0, chinShift, fw * 0.18f)
-                    addPullTowardCenter(fx + fw * 0.74f - x0, fy + fh * 0.91f - y0, chinShift, fw * 0.18f)
-                }
-            }
+            // Solve TPS displacement on a fast 32x32 local subgrid
+            val grid = 32
+            val hasTps = slim > 0f || chin > 0f || noseAmt > 0f
+            val tpsGrid = if (hasTps) solveTpsGrid(srcCtrl, dstCtrl, rw, rh, grid) else null
 
-            // 3. Big Eyes: tight radial magnification around each eye contour
+            // Collect eye magnification ops
+            val eyeOps = mutableListOf<EyeMagnifyOp>()
             if (eyesAmt > 0f) {
                 val eyeContours = listOfNotNull(
                     face.getContour(FaceContour.LEFT_EYE)?.points,
                     face.getContour(FaceContour.RIGHT_EYE)?.points
                 )
-                if (eyeContours.isNotEmpty()) {
-                    for (pts in eyeContours) {
-                        if (pts.isEmpty()) continue
-                        var minX = Float.MAX_VALUE
-                        var maxX = -Float.MAX_VALUE
-                        var sumX = 0f
-                        var sumY = 0f
-                        for (pt in pts) {
-                            val px = pt.x * invScale - x0
-                            val py = pt.y * invScale - y0
-                            if (px < minX) minX = px
-                            if (px > maxX) maxX = px
-                            sumX += px
-                            sumY += py
-                        }
-                        val ecx = sumX / pts.size
-                        val ecy = sumY / pts.size
-                        val eyeRadius = max((maxX - minX) * 0.95f, fw * 0.11f).coerceAtMost(fw * 0.15f)
-                        ops.add(WarpOp.Magnify(ecx, ecy, eyeRadius * eyeRadius, 0.18f * eyesAmt))
+                for (pts in eyeContours) {
+                    if (pts.isEmpty()) continue
+                    var minX = Float.MAX_VALUE
+                    var maxX = -Float.MAX_VALUE
+                    var sumX = 0f
+                    var sumY = 0f
+                    for (pt in pts) {
+                        val px = pt.x * invScale - x0
+                        val py = pt.y * invScale - y0
+                        if (px < minX) minX = px
+                        if (px > maxX) maxX = px
+                        sumX += px
+                        sumY += py
                     }
-                } else {
-                    val r = fw * 0.12f
-                    ops.add(WarpOp.Magnify(fx + fw * 0.30f - x0, fy + fh * 0.38f - y0, r * r, 0.16f * eyesAmt))
-                    ops.add(WarpOp.Magnify(fx + fw * 0.70f - x0, fy + fh * 0.38f - y0, r * r, 0.16f * eyesAmt))
+                    val ecx = sumX / pts.size
+                    val ecy = sumY / pts.size
+                    val eyeR = max((maxX - minX) * 0.92f, fw * 0.10f).coerceAtMost(fw * 0.15f)
+                    eyeOps.add(EyeMagnifyOp(ecx, ecy, eyeR * eyeR, 0.18f * eyesAmt))
                 }
             }
 
-            if (ops.isEmpty()) continue
+            if (tpsGrid == null && eyeOps.isEmpty()) continue
 
             val srcRoi = IntArray(rw * rh)
             val dstRoi = IntArray(rw * rh)
@@ -463,41 +525,55 @@ object NefConverter {
 
             val maxXIdx = rw - 1
             val maxYIdx = rh - 1
+            val gridScaleX = (grid - 1).toFloat() / max(1, maxXIdx)
+            val gridScaleY = (grid - 1).toFloat() / max(1, maxYIdx)
 
             for (ry in 0 until rh) {
                 val rowOff = ry * rw
+                val gy = ry * gridScaleY
+                val gy0 = floor(gy).toInt().coerceIn(0, grid - 2)
+                val gy1 = gy0 + 1
+                val fyG = gy - gy0
+
                 for (rx in 0 until rw) {
                     var sx = rx.toFloat()
                     var sy = ry.toFloat()
 
-                    for (op in ops) {
-                        when (op) {
-                            is WarpOp.Translate -> {
-                                val dx = sx - op.cx
-                                val dy = sy - op.cy
-                                val dSq = dx * dx + dy * dy
-                                if (dSq < op.rSq) {
-                                    val ratio = (op.rSq - dSq) / (op.rSq - dSq + op.mSq + 1e-4f)
-                                    val weight = ratio * ratio
-                                    sx -= weight * op.mx
-                                    sy -= weight * op.my
-                                }
-                            }
-                            is WarpOp.Magnify -> {
-                                val dx = sx - op.cx
-                                val dy = sy - op.cy
-                                val dSq = dx * dx + dy * dy
-                                if (dSq < op.rSq) {
-                                    val norm = 1f - dSq / op.rSq
-                                    val scale = 1f - op.strength * (norm * norm)
-                                    sx = op.cx + dx * scale
-                                    sy = op.cy + dy * scale
-                                }
-                            }
+                    // Bilinearly interpolate smooth TPS displacement from 32x32 subgrid
+                    if (tpsGrid != null) {
+                        val gx = rx * gridScaleX
+                        val gx0 = floor(gx).toInt().coerceIn(0, grid - 2)
+                        val gx1 = gx0 + 1
+                        val fxG = gx - gx0
+
+                        val i00 = (gy0 * grid + gx0) * 2
+                        val i10 = (gy0 * grid + gx1) * 2
+                        val i01 = (gy1 * grid + gx0) * 2
+                        val i11 = (gy1 * grid + gx1) * 2
+
+                        val w00 = (1f - fxG) * (1f - fyG)
+                        val w10 = fxG * (1f - fyG)
+                        val w01 = (1f - fxG) * fyG
+                        val w11 = fxG * fyG
+
+                        sx += tpsGrid[i00] * w00 + tpsGrid[i10] * w10 + tpsGrid[i01] * w01 + tpsGrid[i11] * w11
+                        sy += tpsGrid[i00 + 1] * w00 + tpsGrid[i10 + 1] * w10 + tpsGrid[i01 + 1] * w01 + tpsGrid[i11 + 1] * w11
+                    }
+
+                    // Eye magnification
+                    for (op in eyeOps) {
+                        val dx = sx - op.cx
+                        val dy = sy - op.cy
+                        val dSq = dx * dx + dy * dy
+                        if (dSq < op.rSq) {
+                            val norm = 1f - dSq / op.rSq
+                            val scale = 1f - op.strength * (norm * norm)
+                            sx = op.cx + dx * scale
+                            sy = op.cy + dy * scale
                         }
                     }
 
-                    // Bilinear sampling for smooth sub-pixel rendering
+                    // Bilinear pixel sampling
                     val cx = sx.coerceIn(0f, maxXIdx.toFloat())
                     val cy = sy.coerceIn(0f, maxYIdx.toFloat())
                     val ix = floor(cx).toInt()
@@ -540,11 +616,117 @@ object NefConverter {
         return mutable
     }
 
+    /** Solves regularized Thin-Plate Spline inverse warp (dst -> src) and evaluates on a grid x grid table. */
+    private fun solveTpsGrid(
+        srcCtrl: List<PointF>,
+        dstCtrl: List<PointF>,
+        rw: Int,
+        rh: Int,
+        grid: Int
+    ): FloatArray? {
+        val n = dstCtrl.size
+        val m = n + 3
+        val A = Array(m) { DoubleArray(m) }
+        val rhsX = DoubleArray(m)
+        val rhsY = DoubleArray(m)
+
+        val reg = max(10.0, rw.toDouble() * rh.toDouble() * 0.00025)
+
+        for (i in 0 until n) {
+            val xi = dstCtrl[i].x.toDouble()
+            val yi = dstCtrl[i].y.toDouble()
+            for (j in i until n) {
+                val dx = xi - dstCtrl[j].x.toDouble()
+                val dy = yi - dstCtrl[j].y.toDouble()
+                val r2 = dx * dx + dy * dy
+                val v = if (i == j) reg else r2 * ln(r2 + 1e-6)
+                A[i][j] = v
+                A[j][i] = v
+            }
+            A[i][n] = 1.0
+            A[i][n + 1] = xi
+            A[i][n + 2] = yi
+            A[n][i] = 1.0
+            A[n + 1][i] = xi
+            A[n + 2][i] = yi
+
+            rhsX[i] = (srcCtrl[i].x - dstCtrl[i].x).toDouble()
+            rhsY[i] = (srcCtrl[i].y - dstCtrl[i].y).toDouble()
+        }
+
+        val wx = gaussianElimination(A.map { it.clone() }.toTypedArray(), rhsX) ?: return null
+        val wy = gaussianElimination(A, rhsY) ?: return null
+
+        val out = FloatArray(grid * grid * 2)
+        var ptr = 0
+        for (gy in 0 until grid) {
+            val qy = (rh - 1).toDouble() * gy / (grid - 1)
+            for (gx in 0 until grid) {
+                val qx = (rw - 1).toDouble() * gx / (grid - 1)
+                var dx = wx[n] + wx[n + 1] * qx + wx[n + 2] * qy
+                var dy = wy[n] + wy[n + 1] * qx + wy[n + 2] * qy
+                for (i in 0 until n) {
+                    val rx = qx - dstCtrl[i].x.toDouble()
+                    val ry = qy - dstCtrl[i].y.toDouble()
+                    val r2 = rx * rx + ry * ry
+                    val kVal = r2 * ln(r2 + 1e-6)
+                    dx += wx[i] * kVal
+                    dy += wy[i] * kVal
+                }
+                out[ptr++] = dx.toFloat()
+                out[ptr++] = dy.toFloat()
+            }
+        }
+        return out
+    }
+
+    private fun gaussianElimination(a: Array<DoubleArray>, b: DoubleArray): DoubleArray? {
+        val n = b.size
+        for (col in 0 until n) {
+            var pivot = col
+            var maxAbs = abs(a[col][col])
+            for (row in col + 1 until n) {
+                val v = abs(a[row][col])
+                if (v > maxAbs) {
+                    maxAbs = v
+                    pivot = row
+                }
+            }
+            if (maxAbs < 1e-12) return null
+            if (pivot != col) {
+                val tmpRow = a[col]
+                a[col] = a[pivot]
+                a[pivot] = tmpRow
+                val tmpB = b[col]
+                b[col] = b[pivot]
+                b[pivot] = tmpB
+            }
+            val diag = a[col][col]
+            for (row in col + 1 until n) {
+                val factor = a[row][col] / diag
+                if (factor == 0.0) continue
+                for (k in col until n) {
+                    a[row][k] -= factor * a[col][k]
+                }
+                b[row] -= factor * b[col]
+            }
+        }
+        val x = DoubleArray(n)
+        for (row in n - 1 downTo 0) {
+            var sum = b[row]
+            for (k in row + 1 until n) {
+                sum -= a[row][k] * x[k]
+            }
+            x[row] = sum / a[row][row]
+        }
+        return x
+    }
+
     /**
-     * Studio-grade face-contour-masked separable bilateral beauty filter:
+     * Studio-grade face-contour-masked separable bilateral beauty filter + 3D Dodge & Burn:
      * - Restricts smoothing to ML Kit face skin contours while carving out eyes, eyebrows, and lips
      * - Protects blonde/golden wigs & dark eye makeup completely
-     * - Preserves fine micro-texture so skin looks natural and never plastic
+     * - Adds subtle 3D T-zone/cheek highlight and jawline contour shading
      */
     private fun applyBeautyFilter(src: Bitmap, detected: DetectedFaces?, level: Int): Bitmap {
         val strength = level.coerceIn(0, 100) / 100f
@@ -581,16 +763,15 @@ object NefConverter {
                 val roiPixels = IntArray(rw * rh)
                 mutable.getPixels(roiPixels, 0, rw, x0, y0, rw, rh)
 
-                // Build feathered face-skin alpha mask (includes face oval, excludes eyes/brows/lips)
                 val faceMaskAlpha = buildFaceSkinMask(face, invScale, x0, y0, rw, rh, fw)
+                val (highlightAlpha, contourAlpha) = build3DLightingMaps(face, invScale, x0, y0, rw, rh, fw)
 
-                // True 2-pass separable bilateral filter inside the face ROI
                 val radius = max(3, min(11, (max(rw, rh) / 90f * (0.65f + 0.65f * strength)).roundToInt()))
                 val sigmaColor = 26f + 34f * strength
                 val bilatPixels = separableBilateral(roiPixels, rw, rh, radius, sigmaColor)
 
                 val baseAlpha = 0.16f + 0.64f * strength
-                val baseLift = 0.03f + 0.13f * strength
+                val baseLift = 0.04f + 0.12f * strength
 
                 for (i in roiPixels.indices) {
                     val mFace = (faceMaskAlpha[i].toInt() and 0xFF) / 255f
@@ -614,39 +795,35 @@ object NefConverter {
 
                     val cbD = (cb - 110f) / 13f
                     val crD = (cr - 148f) / 14f
-                    val cbGate = ((cb - 86f) / 10f).coerceIn(0f, 1f)
-                    val crGate = ((cr - 130f) / 8f).coerceIn(0f, 1f)
-                    val lumaGate = ((y - 52f) / 38f).coerceIn(0f, 1f) * ((248f - y) / 22f).coerceIn(0f, 1f)
+                    val cbGate = ((cb - 88f) / 10f).coerceIn(0f, 1f)
+                    val crGate = ((cr - 128f) / 10f).coerceIn(0f, 1f)
+                    val lumaGate = ((y - 48f) / 35f).coerceIn(0f, 1f) * ((248f - y) / 22f).coerceIn(0f, 1f)
                     val maxC = max(r, max(g, b))
                     val minC = min(r, min(g, b))
                     val sat = (maxC - minC) / (maxC + 1e-4f)
-                    val satGate = ((0.52f - sat) / 0.18f).coerceIn(0f, 1f)
+                    val satGate = ((0.48f - sat) / 0.16f).coerceIn(0f, 1f)
 
                     val skinScore = (exp(-0.5f * (cbD * cbD + crD * crD)) * cbGate * crGate * lumaGate * satGate * 1.65f)
                         .coerceIn(0f, 1f)
                     val finalMask = mFace * skinScore
                     if (finalMask <= 0.01f) continue
 
-                    // Blend bilateral smoothed skin + retain slight micro-texture so skin looks natural
                     val alpha = baseAlpha * finalMask
                     var nr = r * (1f - alpha) + br * alpha
                     var ng = g * (1f - alpha) + bg * alpha
                     var nb = b * (1f - alpha) + bb * alpha
 
-                    // Gentle porcelain brightening (highlight-safe curve)
-                    val lift = baseLift * finalMask * 1.75f
-                    val rN = nr / 255f
-                    val gN = ng / 255f
-                    val bN = nb / 255f
-                    nr = (rN + lift * rN * (1f - rN)) * 255f
-                    ng = (gN + lift * gN * (1f - gN)) * 255f
-                    nb = (bN + lift * bN * (1f - bN)) * 255f
+                    // 3D Dodge & Burn lighting + gentle brightening
+                    val hi = ((highlightAlpha[i].toInt() and 0xFF) / 255f) * finalMask
+                    val co = ((contourAlpha[i].toInt() and 0xFF) / 255f) * finalMask
+                    val lift = (baseLift * finalMask + 0.08f * strength * hi - 0.045f * strength * co) * 1.85f
 
-                    // Restrained healthy rosy balance
-                    val rosy = finalMask * strength
-                    nr = (nr + 3.5f * rosy).coerceIn(0f, 255f)
-                    ng = (ng + 1.0f * rosy).coerceIn(0f, 255f)
-                    nb = (nb + 1.5f * rosy).coerceIn(0f, 255f)
+                    val rN = (nr / 255f).coerceIn(0f, 1f)
+                    val gN = (ng / 255f).coerceIn(0f, 1f)
+                    val bN = (nb / 255f).coerceIn(0f, 1f)
+                    nr = ((rN + lift * rN * (1f - rN)) * 255f).coerceIn(0f, 255f)
+                    ng = ((gN + lift * gN * (1f - gN)) * 255f).coerceIn(0f, 255f)
+                    nb = ((bN + lift * bN * (1f - bN)) * 255f).coerceIn(0f, 255f)
 
                     roiPixels[i] = (0xFF shl 24) or (nr.toInt() shl 16) or (ng.toInt() shl 8) or nb.toInt()
                 }
@@ -656,27 +833,82 @@ object NefConverter {
             return mutable
         }
 
-        // Fallback if no face was detected: gentle global skin-gated brightening only
-        val rowBuf = IntArray(w)
-        val baseLift = 0.02f + 0.08f * strength
-        for (row in 0 until h) {
-            mutable.getPixels(rowBuf, 0, w, 0, row, w, 1)
-            for (x in 0 until w) {
-                val p = rowBuf[x]
-                val r = ((p shr 16) and 0xFF).toFloat()
-                val g = ((p shr 8) and 0xFF).toFloat()
-                val b = (p and 0xFF).toFloat()
-                val rN = r / 255f
-                val gN = g / 255f
-                val bN = b / 255f
-                val nr = ((rN + baseLift * rN * (1f - rN)) * 255f).coerceIn(0f, 255f).toInt()
-                val ng = ((gN + baseLift * gN * (1f - gN)) * 255f).coerceIn(0f, 255f).toInt()
-                val nb = ((bN + baseLift * bN * (1f - bN)) * 255f).coerceIn(0f, 255f).toInt()
-                rowBuf[x] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
-            }
-            mutable.setPixels(rowBuf, 0, w, 0, row, w, 1)
-        }
         return mutable
+    }
+
+    /** Builds soft T-zone/cheek highlight map and subtle jawline contour map for 3D sculpted lighting. */
+    private fun build3DLightingMaps(
+        face: Face,
+        invScale: Float,
+        x0: Int,
+        y0: Int,
+        rw: Int,
+        rh: Int,
+        fw: Float
+    ): Pair<ByteArray, ByteArray> {
+        val feather = max(6f, fw * 0.09f)
+
+        // Highlight map: nose bridge + apple cheeks
+        val hiBmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ALPHA_8)
+        val hiCanvas = Canvas(hiBmp)
+        val hiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = max(4f, fw * 0.055f)
+            strokeCap = Paint.Cap.ROUND
+            maskFilter = BlurMaskFilter(feather, BlurMaskFilter.Blur.NORMAL)
+        }
+        val noseBridge = face.getContour(FaceContour.NOSE_BRIDGE)?.points
+        if (noseBridge != null && noseBridge.size >= 2) {
+            val path = Path()
+            path.moveTo(noseBridge[0].x * invScale - x0, noseBridge[0].y * invScale - y0)
+            for (i in 1 until noseBridge.size) {
+                path.lineTo(noseBridge[i].x * invScale - x0, noseBridge[i].y * invScale - y0)
+            }
+            hiCanvas.drawPath(path, hiPaint)
+        }
+        val cheekPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 180
+            style = Paint.Style.FILL
+            maskFilter = BlurMaskFilter(feather, BlurMaskFilter.Blur.NORMAL)
+        }
+        for (cid in intArrayOf(FaceContour.LEFT_CHEEK, FaceContour.RIGHT_CHEEK)) {
+            val pts = face.getContour(cid)?.points
+            if (pts != null && pts.isNotEmpty()) {
+                val pt = pts[0]
+                hiCanvas.drawCircle(pt.x * invScale - x0, pt.y * invScale - y0, max(5f, fw * 0.11f), cheekPaint)
+            }
+        }
+        val hiBuf = java.nio.ByteBuffer.allocate(rw * rh)
+        hiBmp.copyPixelsToBuffer(hiBuf)
+        hiBmp.recycle()
+
+        // Contour map: lower jawline shadow
+        val coBmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ALPHA_8)
+        val coCanvas = Canvas(coBmp)
+        val coPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 190
+            style = Paint.Style.STROKE
+            strokeWidth = max(5f, fw * 0.065f)
+            strokeCap = Paint.Cap.ROUND
+            maskFilter = BlurMaskFilter(feather, BlurMaskFilter.Blur.NORMAL)
+        }
+        val facePts = face.getContour(FaceContour.FACE)?.points
+        if (facePts != null && facePts.size >= 28) {
+            val jawPath = Path()
+            jawPath.moveTo(facePts[9].x * invScale - x0, facePts[9].y * invScale - y0)
+            for (i in 10..27) {
+                jawPath.lineTo(facePts[i].x * invScale - x0, facePts[i].y * invScale - y0)
+            }
+            coCanvas.drawPath(jawPath, coPaint)
+        }
+        val coBuf = java.nio.ByteBuffer.allocate(rw * rh)
+        coBmp.copyPixelsToBuffer(coBuf)
+        coBmp.recycle()
+
+        return Pair(hiBuf.array(), coBuf.array())
     }
 
     /** Builds a soft feathered alpha mask of the face oval while carving out eyes, eyebrows, and lips. */

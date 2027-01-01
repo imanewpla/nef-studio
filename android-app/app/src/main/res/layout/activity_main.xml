@@ -530,10 +530,40 @@
                 android:progressTint="@color/accent"
                 android:thumbTint="@color/accent" />
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="瘦鼻 / 精致鼻翼"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+                <TextView
+                    android:id="@+id/tvSlimNoseValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="0%"
+                    android:textColor="@color/accent"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+            <SeekBar
+                android:id="@+id/seekSlimNose"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="0"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="基于 ML Kit 离线人脸轮廓识别，自动精准塑形（非人像自动跳过）"
+                android:text="基于 ML Kit 人脸轮廓的薄板样条连续塑形与 3D 立体修容，无凹坑更自然"
                 android:textColor="@color/text_muted"
                 android:textSize="11.5sp" />
 

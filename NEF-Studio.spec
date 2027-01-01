@@ -5,11 +5,19 @@ hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("fastapi")
     + collect_submodules("starlette")
-    + ["multipart", "python_multipart", "piexif", "exifread", "rawpy", "cv2"]
+    + ["multipart", "python_multipart", "piexif", "exifread", "rawpy", "cv2", "mediapipe"]
 )
 
-binaries = collect_dynamic_libs("rawpy") + collect_dynamic_libs("cv2")
-datas = [("static", "static")] + collect_data_files("cv2", includes=["**/haarcascade_*.xml"])
+binaries = (
+    collect_dynamic_libs("rawpy")
+    + collect_dynamic_libs("cv2")
+    + collect_dynamic_libs("mediapipe")
+)
+datas = (
+    [("static", "static")]
+    + collect_data_files("cv2", includes=["**/haarcascade_*.xml"])
+    + collect_data_files("mediapipe")
+)
 
 a = Analysis(
     ["launcher.py"],

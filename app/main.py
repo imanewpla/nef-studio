@@ -80,6 +80,7 @@ async def convert_endpoint(
     slim_face: int = Form(0),
     big_eyes: int = Form(0),
     chin_reshape: int = Form(0),
+    slim_nose: int = Form(0),
 ) -> dict[str, Any]:
     orig_name = file.filename or "photo.NEF"
     ext = Path(orig_name).suffix.lower()
@@ -112,6 +113,7 @@ async def convert_endpoint(
             slim_face=slim_face,
             big_eyes=big_eyes,
             chin_reshape=chin_reshape,
+            slim_nose=slim_nose,
         )
         result = convert_raw_to_jpeg(src_path, dst_path, opts)
     except ValueError as exc:

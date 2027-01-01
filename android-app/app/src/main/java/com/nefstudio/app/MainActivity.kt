@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private var slimFace = 0
     private var bigEyes = 0
     private var chinReshape = 0
+    private var slimNose = 0
 
     private lateinit var btnPickFiles: MaterialButton
     private lateinit var tvSelectedSummary: TextView
@@ -55,6 +56,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var seekBigEyes: SeekBar
     private lateinit var tvChinReshapeValue: TextView
     private lateinit var seekChinReshape: SeekBar
+    private lateinit var tvSlimNoseValue: TextView
+    private lateinit var seekSlimNose: SeekBar
     private lateinit var swKeepExif: SwitchMaterial
     private lateinit var swStripGps: SwitchMaterial
     private lateinit var btnConvert: MaterialButton
@@ -110,6 +113,8 @@ class MainActivity : AppCompatActivity() {
         seekBigEyes = findViewById(R.id.seekBigEyes)
         tvChinReshapeValue = findViewById(R.id.tvChinReshapeValue)
         seekChinReshape = findViewById(R.id.seekChinReshape)
+        tvSlimNoseValue = findViewById(R.id.tvSlimNoseValue)
+        seekSlimNose = findViewById(R.id.seekSlimNose)
         swKeepExif = findViewById(R.id.swKeepExif)
         swStripGps = findViewById(R.id.swStripGps)
         btnConvert = findViewById(R.id.btnConvert)
@@ -147,15 +152,15 @@ class MainActivity : AppCompatActivity() {
         btnB90.setOnClickListener { setBeautyLevel(90, false) }
 
         btnROff.setOnClickListener {
-            slimFace = 0; bigEyes = 0; chinReshape = 0
+            slimFace = 0; bigEyes = 0; chinReshape = 0; slimNose = 0
             syncReshapeUi(fromSeekBar = false)
         }
         btnRNatural.setOnClickListener {
-            slimFace = 25; bigEyes = 20; chinReshape = 20
+            slimFace = 30; bigEyes = 20; chinReshape = 25; slimNose = 20
             syncReshapeUi(fromSeekBar = false)
         }
         btnRStudio.setOnClickListener {
-            slimFace = 55; bigEyes = 40; chinReshape = 45
+            slimFace = 55; bigEyes = 30; chinReshape = 45; slimNose = 35
             syncReshapeUi(fromSeekBar = false)
         }
 
@@ -176,6 +181,13 @@ class MainActivity : AppCompatActivity() {
         seekChinReshape.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) { chinReshape = progress; syncReshapeUi(true) }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        seekSlimNose.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) { slimNose = progress; syncReshapeUi(true) }
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
@@ -223,14 +235,16 @@ class MainActivity : AppCompatActivity() {
             seekSlimFace.progress = slimFace
             seekBigEyes.progress = bigEyes
             seekChinReshape.progress = chinReshape
+            seekSlimNose.progress = slimNose
         }
         tvSlimFaceValue.text = "${slimFace}%"
         tvBigEyesValue.text = "${bigEyes}%"
         tvChinReshapeValue.text = "${chinReshape}%"
+        tvSlimNoseValue.text = "${slimNose}%"
 
-        val isOff = slimFace == 0 && bigEyes == 0 && chinReshape == 0
-        val isNatural = slimFace == 25 && bigEyes == 20 && chinReshape == 20
-        val isStudio = slimFace == 55 && bigEyes == 40 && chinReshape == 45
+        val isOff = slimFace == 0 && bigEyes == 0 && chinReshape == 0 && slimNose == 0
+        val isNatural = slimFace == 30 && bigEyes == 20 && chinReshape == 25 && slimNose == 20
+        val isStudio = slimFace == 55 && bigEyes == 30 && chinReshape == 45 && slimNose == 35
 
         tvReshapeSummary.text = when {
             isOff -> "关闭"
@@ -282,7 +296,8 @@ class MainActivity : AppCompatActivity() {
             beautyLevel = beautyLevel,
             slimFace = slimFace,
             bigEyes = bigEyes,
-            chinReshape = chinReshape
+            chinReshape = chinReshape,
+            slimNose = slimNose
         )
     }
 

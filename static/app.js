@@ -14,6 +14,7 @@
     slimFace: 0,
     bigEyes: 0,
     chinReshape: 0,
+    slimNose: 0,
     isConverting: false,
   };
 
@@ -58,6 +59,8 @@
   const bigEyesValue = document.getElementById("bigEyesValue");
   const chinReshapeRange = document.getElementById("chinReshapeRange");
   const chinReshapeValue = document.getElementById("chinReshapeValue");
+  const slimNoseRange = document.getElementById("slimNoseRange");
+  const slimNoseValue = document.getElementById("slimNoseValue");
   const keepExifToggle = document.getElementById("keepExifToggle");
   const stripGpsToggle = document.getElementById("stripGpsToggle");
   const stripGpsRow = document.getElementById("stripGpsRow");
@@ -329,6 +332,7 @@
       fd.append("slim_face", String(state.slimFace));
       fd.append("big_eyes", String(state.bigEyes));
       fd.append("chin_reshape", String(state.chinReshape));
+      fd.append("slim_nose", String(state.slimNose));
 
       try {
         const res = await fetch("/api/convert", { method: "POST", body: fd });
@@ -416,8 +420,8 @@
       ["一键美颜", r.beauty_level > 0 ? `${r.beauty_level}%` : "关闭"],
       [
         "脸型塑形",
-        r.slim_face || r.big_eyes || r.chin_reshape
-          ? `瘦脸 ${r.slim_face}% · 大眼 ${r.big_eyes}% · V脸 ${r.chin_reshape}%`
+        r.slim_face || r.big_eyes || r.chin_reshape || r.slim_nose
+          ? `瘦脸 ${r.slim_face}% · 大眼 ${r.big_eyes}% · V脸 ${r.chin_reshape}% · 瘦鼻 ${r.slim_nose}%`
           : "关闭",
       ],
       ["EXIF 写入", r.exif_preserved ? "已保留" : "未写入"],
@@ -571,10 +575,12 @@
     bigEyesValue.textContent = `${state.bigEyes}%`;
     chinReshapeRange.value = String(state.chinReshape);
     chinReshapeValue.textContent = `${state.chinReshape}%`;
+    slimNoseRange.value = String(state.slimNose);
+    slimNoseValue.textContent = `${state.slimNose}%`;
 
-    const isOff = state.slimFace === 0 && state.bigEyes === 0 && state.chinReshape === 0;
-    const isNatural = state.slimFace === 25 && state.bigEyes === 20 && state.chinReshape === 20;
-    const isStudio = state.slimFace === 55 && state.bigEyes === 40 && state.chinReshape === 45;
+    const isOff = state.slimFace === 0 && state.bigEyes === 0 && state.chinReshape === 0 && state.slimNose === 0;
+    const isNatural = state.slimFace === 30 && state.bigEyes === 20 && state.chinReshape === 25 && state.slimNose === 20;
+    const isStudio = state.slimFace === 55 && state.bigEyes === 30 && state.chinReshape === 45 && state.slimNose === 35;
 
     reshapeSummary.textContent = isOff
       ? "关闭"
@@ -600,14 +606,17 @@
         state.slimFace = 0;
         state.bigEyes = 0;
         state.chinReshape = 0;
+        state.slimNose = 0;
       } else if (preset === "natural") {
-        state.slimFace = 25;
+        state.slimFace = 30;
         state.bigEyes = 20;
-        state.chinReshape = 20;
+        state.chinReshape = 25;
+        state.slimNose = 20;
       } else if (preset === "studio") {
         state.slimFace = 55;
-        state.bigEyes = 40;
+        state.bigEyes = 30;
         state.chinReshape = 45;
+        state.slimNose = 35;
       }
       syncReshapeUi();
     });
@@ -623,6 +632,10 @@
   });
   chinReshapeRange.addEventListener("input", (e) => {
     state.chinReshape = Number(e.target.value);
+    syncReshapeUi();
+  });
+  slimNoseRange.addEventListener("input", (e) => {
+    state.slimNose = Number(e.target.value);
     syncReshapeUi();
   });
 

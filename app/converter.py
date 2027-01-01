@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -16,7 +17,24 @@ import piexif
 import rawpy
 from PIL import Image, ImageFilter
 
+try:
+    import mediapipe as mp
+except Exception:  # pragma: no cover
+    mp = None
+
 SUPPORTED_EXTENSIONS = {".nef", ".nrw"}
+
+# MediaPipe FaceMesh ordered landmark subsets
+_MP_FACE_OVAL = [
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+    397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+    172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+]
+_MP_LEFT_EYE = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
+_MP_RIGHT_EYE = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398]
+_MP_LEFT_BROW = [70, 63, 105, 66, 107, 55, 65, 52, 53, 46]
+_MP_RIGHT_BROW = [300, 293, 334, 296, 336, 285, 295, 282, 283, 276]
+_MP_LIPS = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185]
 
 
 @dataclass
@@ -34,6 +52,7 @@ class ConvertOptions:
     slim_face: int = 0  # 0..100
     big_eyes: int = 0  # 0..100
     chin_reshape: int = 0  # 0..100
+    slim_nose: int = 0  # 0..100
 
 
 def has_exiftool() -> bool:
@@ -637,6 +656,314 @@ def apply_face_reshape(
     return Image.fromarray(rgb, mode="RGB"), int(len(faces_small))
 
 
+def _solve_tps_warp(
+    src_pts: np.ndarray,
+    dst_pts: np.ndarray,
+    rw: int,
+    rh: int,
+    grid: int = 36,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Solve regularized Thin-Plate Spline inverse warp (dst -> src) and evaluate on a fast subgrid."""
+    n = len(dst_pts)
+    diff = dst_pts[:, None, :] - dst_pts[None, :, :]
+    r2 = np.sum(diff * diff, axis=2)
+    K = r2 * np.log(r2 + 1e-6)
+    reg = max(10.0, (rw * rh) * 0.00025)
+    K[np.arange(n), np.arange(n)] += reg
+
+    P = np.hstack([np.ones((n, 1), dtype=np.float64), dst_pts.astype(np.float64)])
+    A = np.zeros((n + 3, n + 3), dtype=np.float64)
+    A[:n, :n] = K
+    A[:n, n:] = P
+    A[n:, :n] = P.T
+
+    disp = (src_pts - dst_pts).astype(np.float64)
+    rhs = np.zeros((n + 3, 2), dtype=np.float64)
+    rhs[:n] = disp
+
+    try:
+        weights = np.linalg.solve(A, rhs)
+    except np.linalg.LinAlgError:
+        weights = np.linalg.lstsq(A, rhs, rcond=None)[0]
+
+    gx = np.linspace(0, rw - 1, grid, dtype=np.float64)
+    gy = np.linspace(0, rh - 1, grid, dtype=np.float64)
+    gxx, gyy = np.meshgrid(gx, gy)
+    q = np.stack([gxx.ravel(), gyy.ravel()], axis=1)
+
+    q_diff = q[:, None, :] - dst_pts[None, :, :]
+    q_r2 = np.sum(q_diff * q_diff, axis=2)
+    q_K = q_r2 * np.log(q_r2 + 1e-6)
+    q_P = np.hstack([np.ones((len(q), 1), dtype=np.float64), q])
+    q_disp = q_K @ weights[:n] + q_P @ weights[n:]
+
+    dx = cv2.resize(q_disp[:, 0].reshape(grid, grid).astype(np.float32), (rw, rh), interpolation=cv2.INTER_CUBIC)
+    dy = cv2.resize(q_disp[:, 1].reshape(grid, grid).astype(np.float32), (rw, rh), interpolation=cv2.INTER_CUBIC)
+
+    base_x, base_y = np.meshgrid(np.arange(rw, dtype=np.float32), np.arange(rh, dtype=np.float32))
+    return base_x + dx, base_y + dy
+
+
+def apply_portrait_studio(
+    img: Image.Image,
+    beauty_level: int = 0,
+    slim_face: int = 0,
+    big_eyes: int = 0,
+    chin_reshape: int = 0,
+    slim_nose: int = 0,
+) -> tuple[Image.Image, int]:
+    """Studio-grade portrait retouching using MediaPipe 468 landmarks:
+    - Thin-Plate Spline (TPS) continuous smooth jawline/chin/nose sculpting (zero dents/notches)
+    - Exact face-oval bilateral skin smoothing with eye/brow/lip/wig protection
+    - 3D Dodge & Burn lighting (T-zone + apple cheeks highlight, subtle jawline contour)
+    Falls back cleanly to OpenCV if MediaPipe is unavailable.
+    """
+    b_str = max(0, min(100, int(beauty_level))) / 100.0
+    slim = max(0, min(100, int(slim_face))) / 100.0
+    eyes_amt = max(0, min(100, int(big_eyes))) / 100.0
+    chin = max(0, min(100, int(chin_reshape))) / 100.0
+    nose_amt = max(0, min(100, int(slim_nose))) / 100.0
+
+    if b_str <= 0 and slim <= 0 and eyes_amt <= 0 and chin <= 0 and nose_amt <= 0:
+        return img, 0
+
+    if mp is None:
+        faces = 0
+        if slim > 0 or eyes_amt > 0 or chin > 0:
+            img, faces = apply_face_reshape(img, slim_face, big_eyes, chin_reshape)
+        if b_str > 0:
+            img = apply_beauty_filter(img, beauty_level)
+        return img, faces
+
+    rgb = np.asarray(img, dtype=np.uint8).copy()
+    h, w, _ = rgb.shape
+
+    # Run MediaPipe FaceMesh on a fast working copy (max 1600px long edge)
+    det_scale = min(1.0, 1600.0 / max(w, h))
+    if det_scale < 0.99:
+        det_rgb = cv2.resize(
+            rgb,
+            (max(1, int(round(w * det_scale))), max(1, int(round(h * det_scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        det_rgb = rgb
+
+    try:
+        with mp.solutions.face_mesh.FaceMesh(
+            static_image_mode=True,
+            max_num_faces=10,
+            refine_landmarks=True,
+            min_detection_confidence=0.3,
+        ) as fm:
+            res = fm.process(det_rgb)
+    except Exception:
+        res = None
+
+    if not res or not res.multi_face_landmarks:
+        if b_str > 0:
+            return apply_beauty_filter(img, beauty_level), 0
+        return img, 0
+
+    faces_count = len(res.multi_face_landmarks)
+
+    for flm in res.multi_face_landmarks:
+        pts = np.array([[lm.x * w, lm.y * h] for lm in flm.landmark], dtype=np.float32)
+        oval = pts[_MP_FACE_OVAL]
+        min_x, min_y = oval.min(axis=0)
+        max_x, max_y = oval.max(axis=0)
+        fw = float(max_x - min_x)
+        fh = float(max_y - min_y)
+
+        pad = int(round(max(fw, fh) * 0.35))
+        x0 = max(0, int(min_x) - pad)
+        y0 = max(0, int(min_y) - pad)
+        x1 = min(w, int(max_x) + pad)
+        y1 = min(h, int(max_y) + pad)
+        rw, rh = x1 - x0, y1 - y0
+        if rw < 24 or rh < 24:
+            continue
+
+        lpts = pts - np.array([x0, y0], dtype=np.float32)
+        roi = rgb[y0:y1, x0:x1].copy()
+
+        top_pt = lpts[10]
+        chin_pt = lpts[152]
+        axis_v = chin_pt - top_pt
+        axis_len = float(np.linalg.norm(axis_v)) + 1e-5
+        axis_u = axis_v / axis_len
+        nose_tip = lpts[1]
+
+        # 1. Smooth TPS Face Sculpting (continuous jawline + chin proportion + nose slimming + big eyes)
+        if slim > 0 or chin > 0 or nose_amt > 0 or eyes_amt > 0:
+            src_ctrl: list[list[float]] = []
+            dst_ctrl: list[list[float]] = []
+
+            # Fixed ROI border ring
+            for t in np.linspace(0.0, 1.0, 5):
+                for bx, by in [(float(t * (rw - 1)), 0.0), (float(t * (rw - 1)), float(rh - 1))]:
+                    src_ctrl.append([bx, by])
+                    dst_ctrl.append([bx, by])
+            for t in np.linspace(0.25, 0.75, 3):
+                for bx, by in [(0.0, float(t * (rh - 1))), (float(rw - 1), float(t * (rh - 1)))]:
+                    src_ctrl.append([bx, by])
+                    dst_ctrl.append([bx, by])
+
+            # Fixed internal feature anchors (eyes, nose bridge, mouth — prevents pinching!)
+            fixed_indices = [
+                10, 151, 9, 168, 6, 197, 195, 5, 1, 4,
+                33, 133, 159, 145, 362, 263, 386, 374,
+                61, 291, 0, 17, 13, 14,
+            ]
+            for idx in fixed_indices:
+                p_list = lpts[idx].tolist()
+                src_ctrl.append(p_list)
+                dst_ctrl.append(p_list)
+
+            # Continuous 36-point jawline & chin sculpting
+            for i, lm_idx in enumerate(_MP_FACE_OVAL):
+                p = lpts[lm_idx].copy()
+                q = p.copy()
+                sym_pos = min(i, 36 - i) / 18.0  # 0 at forehead, 0.5 at mid-cheek, 1.0 at chin
+
+                if sym_pos > 0.30:
+                    proj = float(np.dot(p - top_pt, axis_u))
+                    mid_pt = top_pt + axis_u * proj
+                    inward = mid_pt - p
+                    inward_len = float(np.linalg.norm(inward)) + 1e-5
+                    inward_u = inward / inward_len
+
+                    if slim > 0 and sym_pos < 0.96:
+                        t_slim = (sym_pos - 0.30) / 0.66
+                        w_slim = math.sin(math.pi * t_slim) ** 1.35
+                        q += inward_u * (fw * 0.068 * slim * w_slim)
+
+                    if chin > 0 and sym_pos > 0.58:
+                        t_chin = (sym_pos - 0.58) / 0.42
+                        w_taper = math.sin(math.pi * min(1.0, t_chin * 1.15)) ** 1.2
+                        q += inward_u * (fw * 0.055 * chin * w_taper)
+                        w_lift = t_chin ** 2.2
+                        q -= axis_u * (fh * 0.032 * chin * w_lift)
+
+                src_ctrl.append(p.tolist())
+                dst_ctrl.append(q.tolist())
+
+            if nose_amt > 0:
+                for wing_idx in (129, 358, 48, 278):
+                    p = lpts[wing_idx].copy()
+                    v = nose_tip - p
+                    v_len = float(np.linalg.norm(v)) + 1e-5
+                    q = p + (v / v_len) * (fw * 0.022 * nose_amt)
+                    src_ctrl.append(p.tolist())
+                    dst_ctrl.append(q.tolist())
+
+            map_x, map_y = _solve_tps_warp(
+                np.array(src_ctrl, dtype=np.float32),
+                np.array(dst_ctrl, dtype=np.float32),
+                rw,
+                rh,
+                grid=36,
+            )
+
+            if eyes_amt > 0:
+                for eye_indices in (_MP_LEFT_EYE, _MP_RIGHT_EYE):
+                    epts = lpts[eye_indices]
+                    ecx, ecy = float(epts[:, 0].mean()), float(epts[:, 1].mean())
+                    ew = float(epts[:, 0].max() - epts[:, 0].min())
+                    er = max(ew * 0.92, fw * 0.10)
+                    _apply_local_magnify(map_x, map_y, ecx, ecy, er, 0.18 * eyes_amt)
+
+            roi = cv2.remap(
+                roi,
+                map_x,
+                map_y,
+                interpolation=cv2.INTER_CUBIC,
+                borderMode=cv2.BORDER_REFLECT_101,
+            )
+
+        # 2. Face-contour-masked bilateral beauty + 3D Dodge & Burn
+        if b_str > 0:
+            roi_f = roi.astype(np.float32)
+
+            face_mask = np.zeros((rh, rw), dtype=np.float32)
+            cv2.fillPoly(face_mask, [lpts[_MP_FACE_OVAL].astype(np.int32)], 1.0)
+            for excl in (_MP_LEFT_EYE, _MP_RIGHT_EYE, _MP_LEFT_BROW, _MP_RIGHT_BROW, _MP_LIPS):
+                cv2.fillPoly(face_mask, [lpts[excl].astype(np.int32)], 0.0)
+            fk = max(5, int(round(fw * 0.06)) | 1)
+            face_mask = cv2.GaussianBlur(face_mask, (fk, fk), 0)
+
+            r_c, g_c, b_c = roi_f[:, :, 0], roi_f[:, :, 1], roi_f[:, :, 2]
+            y_c = 0.299 * r_c + 0.587 * g_c + 0.114 * b_c
+            cb_c = 128.0 - 0.168736 * r_c - 0.331264 * g_c + 0.5 * b_c
+            cr_c = 128.0 + 0.5 * r_c - 0.418688 * g_c - 0.081312 * b_c
+            max_c = np.maximum(np.maximum(r_c, g_c), b_c)
+            min_c = np.minimum(np.minimum(r_c, g_c), b_c)
+            sat = (max_c - min_c) / (max_c + 1e-4)
+            skin_guard = (
+                np.clip((cb_c - 88.0) / 10.0, 0.0, 1.0)
+                * np.clip((cr_c - 128.0) / 10.0, 0.0, 1.0)
+                * np.clip((y_c - 48.0) / 35.0, 0.0, 1.0)
+                * np.clip((0.48 - sat) / 0.16, 0.0, 1.0)
+            )
+            skin_mask = np.clip(face_mask * skin_guard, 0.0, 1.0)
+
+            # Bilateral smoothing (working copy capped at 1400px for 45MP speed)
+            work_s = min(1.0, 1400.0 / max(rw, rh))
+            if work_s < 0.99:
+                small_roi = cv2.resize(
+                    roi,
+                    (max(1, int(round(rw * work_s))), max(1, int(round(rh * work_s)))),
+                    interpolation=cv2.INTER_AREA,
+                )
+                d = int(round(7 + 8 * b_str)) | 1
+                sc = 28.0 + 38.0 * b_str
+                ss = 12.0 + 18.0 * b_str
+                bs = cv2.bilateralFilter(small_roi, d, sc, ss)
+                bs = cv2.bilateralFilter(bs, d, sc * 0.85, ss * 0.85)
+                bilat = cv2.resize(bs, (rw, rh), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+            else:
+                d = int(round(7 + 8 * b_str)) | 1
+                sc = 28.0 + 38.0 * b_str
+                ss = 12.0 + 18.0 * b_str
+                b1 = cv2.bilateralFilter(roi, d, sc, ss)
+                bilat = cv2.bilateralFilter(b1, d, sc * 0.85, ss * 0.85).astype(np.float32)
+
+            fine_k = max(3, int(round(fw / 90.0)) | 1)
+            micro = roi_f - cv2.GaussianBlur(roi_f, (fine_k, fine_k), 0)
+            smooth_skin = np.clip(bilat + micro * (0.26 * (1.0 - 0.5 * b_str)), 0.0, 255.0)
+
+            alpha = (0.18 + 0.65 * b_str) * skin_mask
+            roi_f = roi_f * (1.0 - alpha[:, :, None]) + smooth_skin * alpha[:, :, None]
+
+            # 3D Studio Dodge & Burn (T-zone & apple cheeks highlight + subtle jawline contour)
+            highlight = np.zeros((rh, rw), dtype=np.float32)
+            nb_pts = lpts[[168, 6, 197, 195, 5, 4]].astype(np.int32)
+            cv2.polylines(highlight, [nb_pts], False, 0.9, max(2, int(fw * 0.045)))
+            for ck_idx in (118, 347, 151):
+                cx_i, cy_i = int(lpts[ck_idx][0]), int(lpts[ck_idx][1])
+                cv2.circle(highlight, (cx_i, cy_i), max(4, int(fw * 0.12)), 0.65, -1)
+            hk = max(9, int(round(fw * 0.18)) | 1)
+            highlight = cv2.GaussianBlur(highlight, (hk, hk), 0) * skin_mask
+
+            contour = np.zeros((rh, rw), dtype=np.float32)
+            jaw_pts = lpts[_MP_FACE_OVAL[9:28]].astype(np.int32)
+            cv2.polylines(contour, [jaw_pts], False, 0.7, max(3, int(fw * 0.06)))
+            contour = cv2.GaussianBlur(contour, (hk, hk), 0) * skin_mask
+
+            norm = np.clip(roi_f / 255.0, 0.0, 1.0)
+            lift = (
+                (0.04 + 0.12 * b_str) * skin_mask
+                + (0.08 * b_str) * highlight
+                - (0.045 * b_str) * contour
+            )
+            norm = np.clip(norm + lift[:, :, None] * norm * (1.0 - norm) * 1.85, 0.0, 1.0)
+            roi = np.clip(norm * 255.0, 0.0, 255.0).astype(np.uint8)
+
+        rgb[y0:y1, x0:x1] = roi
+
+    return Image.fromarray(rgb, mode="RGB"), faces_count
+
+
 def convert_raw_to_jpeg(
     src_raw: Path,
     dst_jpg: Path,
@@ -656,6 +983,7 @@ def convert_raw_to_jpeg(
     slim_face = max(0, min(100, int(options.slim_face)))
     big_eyes = max(0, min(100, int(options.big_eyes)))
     chin_reshape = max(0, min(100, int(options.chin_reshape)))
+    slim_nose = max(0, min(100, int(options.slim_nose)))
 
     # 1. Extract EXIF summary before processing
     exif_summary = extract_exif_summary(src_raw)
@@ -683,16 +1011,19 @@ def convert_raw_to_jpeg(
     if (target_w, target_h) != (orig_w, orig_h):
         img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    # 4. Apply portrait face reshaping (slim face, big eyes, V-line chin)
+    # 4. Studio portrait sculpting (TPS jawline/chin/nose/eyes) + 3D Dodge & Burn bilateral beauty
     faces_detected = 0
-    if slim_face > 0 or big_eyes > 0 or chin_reshape > 0:
-        img, faces_detected = apply_face_reshape(img, slim_face, big_eyes, chin_reshape)
+    if beauty_level > 0 or slim_face > 0 or big_eyes > 0 or chin_reshape > 0 or slim_nose > 0:
+        img, faces_detected = apply_portrait_studio(
+            img,
+            beauty_level=beauty_level,
+            slim_face=slim_face,
+            big_eyes=big_eyes,
+            chin_reshape=chin_reshape,
+            slim_nose=slim_nose,
+        )
 
-    # 5. Apply portrait beauty filter (skin smoothing, brightening, rosy tone)
-    if beauty_level > 0:
-        img = apply_beauty_filter(img, beauty_level)
-
-    # 6. Save JPEG with high-quality subsampling for high quality settings
+    # 5. Save JPEG with high-quality subsampling for high quality settings
     subsampling = 0 if quality >= 90 else 2
     dst_jpg.parent.mkdir(parents=True, exist_ok=True)
     img.save(
@@ -703,7 +1034,7 @@ def convert_raw_to_jpeg(
         subsampling=subsampling,
     )
 
-    # 7. Preserve EXIF metadata
+    # 6. Preserve EXIF metadata
     exif_preserved = False
     if options.keep_exif:
         if has_exiftool():
@@ -726,6 +1057,7 @@ def convert_raw_to_jpeg(
         "slim_face": slim_face,
         "big_eyes": big_eyes,
         "chin_reshape": chin_reshape,
+        "slim_nose": slim_nose,
         "faces_detected": faces_detected,
         "duration_ms": duration_ms,
     }
