@@ -328,56 +328,86 @@ def _copy_exif_with_piexif(
 
 
 def apply_beauty_filter(img: Image.Image, level: int) -> Image.Image:
-    """Apply natural skin-aware portrait retouching (smoothing, brightening, rosy tone, edge clarity)."""
+    """High-precision studio portrait retouching:
+    - True OpenCV bilateral filter (edge-preserving skin smoothing, zero eyeliner/hair halos)
+    - Strict YCbCr + HSV skin gating that excludes blonde/golden hair and dark eyes/lashes
+    - Micro-texture retention so skin stays natural and never plastic
+    - Highlight-safe brightening and subtle healthy tone
+    """
     strength = max(0, min(100, int(level))) / 100.0
     if strength <= 0.0:
         return img
 
-    rgb = np.asarray(img, dtype=np.float32)
+    rgb_u8 = np.asarray(img, dtype=np.uint8)
+    rgb = rgb_u8.astype(np.float32)
     h, w, _ = rgb.shape
 
-    # 1. Soft skin-tone mask in YCbCr color space (feathered for seamless blending)
+    # 1. Strict skin-tone mask (YCbCr + saturation guard to exclude blonde/yellow wigs & vivid outfits)
     r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
     y = 0.299 * r + 0.587 * g + 0.114 * b
     cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b
     cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b
 
-    # Smooth Gaussian-like skin membership centered around typical skin Cb/Cr
-    cb_score = np.exp(-0.5 * ((cb - 105.0) / 18.0) ** 2)
-    cr_score = np.exp(-0.5 * ((cr - 150.0) / 18.0) ** 2)
-    luma_score = np.clip((y - 35.0) / 40.0, 0.0, 1.0) * np.clip((250.0 - y) / 25.0, 0.0, 1.0)
-    skin_mask = np.clip(cb_score * cr_score * luma_score * 1.45, 0.0, 1.0)
+    # Human skin typically has Cb in [92, 126], Cr in [134, 168]; golden/yellow hair has Cb < 88
+    cb_score = np.exp(-0.5 * ((cb - 110.0) / 13.0) ** 2) * np.clip((cb - 86.0) / 10.0, 0.0, 1.0)
+    cr_score = np.exp(-0.5 * ((cr - 148.0) / 14.0) ** 2) * np.clip((cr - 130.0) / 8.0, 0.0, 1.0)
+    # Exclude deep shadows (eyeliner/lashes/nostrils) and blown highlights
+    luma_score = np.clip((y - 52.0) / 38.0, 0.0, 1.0) * np.clip((248.0 - y) / 22.0, 0.0, 1.0)
+    # Exclude overly saturated yellow/orange fabrics & wigs
+    max_c = np.maximum(np.maximum(r, g), b)
+    min_c = np.minimum(np.minimum(r, g), b)
+    sat = (max_c - min_c) / (max_c + 1e-4)
+    sat_score = np.clip((0.52 - sat) / 0.18, 0.0, 1.0)
 
-    # 2. Edge-preserving skin smoothing (radius scales with image resolution)
-    radius = max(2.0, min(14.0, max(w, h) / 420.0 * (0.65 + 0.75 * strength)))
-    blurred = np.asarray(img.filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.float32)
+    skin_mask = np.clip(cb_score * cr_score * luma_score * sat_score * 1.65, 0.0, 1.0)
+    # Feather the skin mask gently so transitions are completely invisible
+    mask_k = max(3, int(round(max(w, h) / 240.0)) | 1)
+    skin_mask = cv2.GaussianBlur(skin_mask, (mask_k, mask_k), 0)
 
-    # Preserve edges (eyes, lashes, eyebrows, hair) by attenuating smoothing where local contrast is high
-    diff = np.mean(np.abs(rgb - blurred), axis=2)
-    edge_preserve = np.exp(-((diff / (14.0 + 18.0 * strength)) ** 2))
+    # 2. True edge-preserving bilateral filter (operates at full precision or 2400px working copy for 45MP speed)
+    work_scale = min(1.0, 2400.0 / max(w, h))
+    if work_scale < 0.99:
+        sw = max(1, int(round(w * work_scale)))
+        sh = max(1, int(round(h * work_scale)))
+        small_u8 = cv2.resize(rgb_u8, (sw, sh), interpolation=cv2.INTER_AREA)
+        d = int(round(7 + 8 * strength)) | 1
+        sigma_color = 26.0 + 38.0 * strength
+        sigma_space = 12.0 + 18.0 * strength
+        bilat_small = cv2.bilateralFilter(small_u8, d, sigma_color, sigma_space)
+        bilat_small = cv2.bilateralFilter(bilat_small, d, sigma_color * 0.85, sigma_space * 0.85)
+        bilat = cv2.resize(bilat_small, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    else:
+        d = int(round(7 + 8 * strength)) | 1
+        sigma_color = 26.0 + 38.0 * strength
+        sigma_space = 12.0 + 18.0 * strength
+        bilat_u8 = cv2.bilateralFilter(rgb_u8, d, sigma_color, sigma_space)
+        bilat_u8 = cv2.bilateralFilter(bilat_u8, d, sigma_color * 0.85, sigma_space * 0.85)
+        bilat = bilat_u8.astype(np.float32)
 
-    # Blend factor: strongest on smooth skin, subtle elsewhere
-    smooth_alpha = (0.12 + 0.68 * strength) * skin_mask * edge_preserve
-    smooth_alpha = smooth_alpha[:, :, None]
-    out = rgb * (1.0 - smooth_alpha) + blurred * smooth_alpha
+    # 3. Frequency separation: retain subtle micro-texture (pores/fine grain) so skin looks real, not plastic
+    fine_k = max(3, int(round(max(w, h) / 700.0)) | 1)
+    fine_low = cv2.GaussianBlur(rgb, (fine_k, fine_k), 0)
+    micro_texture = rgb - fine_low
+    smooth_skin = np.clip(bilat + micro_texture * (0.28 * (1.0 - 0.55 * strength)), 0.0, 255.0)
 
-    # 3. Gentle skin brightening (soft highlight-safe lift curve)
-    lift = (0.04 + 0.16 * strength) * (0.25 + 0.75 * skin_mask)[:, :, None]
+    alpha = (0.15 + 0.65 * strength) * skin_mask
+    out = rgb * (1.0 - alpha[:, :, None]) + smooth_skin * alpha[:, :, None]
+
+    # 4. Gentle porcelain brightening (highlight-safe curve, stronger on skin)
+    lift = (0.03 + 0.13 * strength) * (0.15 + 0.85 * skin_mask)[:, :, None]
     norm = np.clip(out / 255.0, 0.0, 1.0)
-    brightened = norm + lift * norm * (1.0 - norm) * 1.85
+    brightened = norm + lift * norm * (1.0 - norm) * 1.75
     out = np.clip(brightened * 255.0, 0.0, 255.0)
 
-    # 4. Subtle rosy/healthy complexion on skin regions
-    rosy_mask = (skin_mask * strength)[:, :, None]
-    out[:, :, 0] = np.clip(out[:, :, 0] + 6.5 * rosy_mask[:, :, 0], 0.0, 255.0)
-    out[:, :, 1] = np.clip(out[:, :, 1] + 1.5 * rosy_mask[:, :, 0], 0.0, 255.0)
-    out[:, :, 2] = np.clip(out[:, :, 2] + 2.0 * rosy_mask[:, :, 0], 0.0, 255.0)
+    # 5. Subtle warm-rosy balance (restrained so fair/cosplay makeup stays clean)
+    rosy = skin_mask * strength
+    out[:, :, 0] = np.clip(out[:, :, 0] + 3.5 * rosy, 0.0, 255.0)
+    out[:, :, 1] = np.clip(out[:, :, 1] + 1.0 * rosy, 0.0, 255.0)
+    out[:, :, 2] = np.clip(out[:, :, 2] + 1.5 * rosy, 0.0, 255.0)
 
-    # 5. Subtle clarity pop on non-skin edges (eyes, hair) so photo remains crisp
-    detail_mask = (1.0 - skin_mask * edge_preserve)[:, :, None]
-    fine_blur = np.asarray(img.filter(ImageFilter.GaussianBlur(radius=1.2)), dtype=np.float32)
-    high_pass = rgb - fine_blur
-    out = np.clip(out + high_pass * (0.18 * strength) * detail_mask, 0.0, 255.0)
+    # 6. Gentle clarity boost on non-skin regions (eyes, lashes, hair, lace)
+    detail_mask = (1.0 - skin_mask)[:, :, None]
+    out = np.clip(out + micro_texture * (0.16 * strength) * detail_mask, 0.0, 255.0)
 
     return Image.fromarray(out.astype(np.uint8), mode="RGB")
 
@@ -401,7 +431,6 @@ def _apply_local_translation(
     mask = dist_sq < r_sq
     if not np.any(mask):
         return
-    # Smooth C2 falloff: ((r^2 - d^2) / (r^2 - d^2 + m^2))^2
     mx = tx - cx
     my = ty - cy
     m_sq = mx * mx + my * my
@@ -440,7 +469,7 @@ def _detect_eyes_in_face(
     gray_face: np.ndarray, fx: int, fy: int, fw: int, fh: int
 ) -> list[tuple[float, float, float]]:
     """Detect left and right eye centers in upper face; fallback to anatomical positions."""
-    upper_h = max(1, int(fh * 0.58))
+    upper_h = max(1, int(fh * 0.56))
     upper = gray_face[0:upper_h, :]
     eye_xml = str(Path(cv2.data.haarcascades) / "haarcascade_eye.xml")
     eye_cascade = cv2.CascadeClassifier(eye_xml)
@@ -449,14 +478,13 @@ def _detect_eyes_in_face(
     if not eye_cascade.empty():
         min_eye = max(12, int(fw * 0.12))
         detected = eye_cascade.detectMultiScale(
-            upper, scaleFactor=1.1, minNeighbors=4, minSize=(min_eye, min_eye)
+            upper, scaleFactor=1.1, minNeighbors=5, minSize=(min_eye, min_eye)
         )
         for ex, ey, ew, eh in detected:
             ecx = fx + ex + ew * 0.5
             ecy = fy + ey + eh * 0.5
-            # Keep eyes inside plausible upper-face band
-            if 0.18 * fh <= (ecy - fy) <= 0.55 * fh:
-                candidates.append((ecx, ecy, max(ew, eh) * 0.65))
+            if 0.20 * fh <= (ecy - fy) <= 0.52 * fh:
+                candidates.append((ecx, ecy, max(ew, eh) * 0.55))
 
     left_eyes = [c for c in candidates if c[0] < fx + fw * 0.5]
     right_eyes = [c for c in candidates if c[0] >= fx + fw * 0.5]
@@ -465,12 +493,12 @@ def _detect_eyes_in_face(
     if left_eyes:
         eyes.append(max(left_eyes, key=lambda c: c[2]))
     else:
-        eyes.append((fx + fw * 0.30, fy + fh * 0.38, fw * 0.15))
+        eyes.append((fx + fw * 0.30, fy + fh * 0.38, fw * 0.12))
 
     if right_eyes:
         eyes.append(max(right_eyes, key=lambda c: c[2]))
     else:
-        eyes.append((fx + fw * 0.70, fy + fh * 0.38, fw * 0.15))
+        eyes.append((fx + fw * 0.70, fy + fh * 0.38, fw * 0.12))
 
     return eyes
 
@@ -481,7 +509,7 @@ def apply_face_reshape(
     big_eyes: int = 0,
     chin_reshape: int = 0,
 ) -> tuple[Image.Image, int]:
-    """Detect faces and apply natural ROI-scoped Liquify reshaping (slim face, big eyes, V-line chin)."""
+    """Detect faces and apply gentle, anatomically safe ROI-scoped Liquify reshaping."""
     slim = max(0, min(100, int(slim_face))) / 100.0
     eyes_amt = max(0, min(100, int(big_eyes))) / 100.0
     chin = max(0, min(100, int(chin_reshape))) / 100.0
@@ -492,8 +520,7 @@ def apply_face_reshape(
     rgb = np.asarray(img, dtype=np.uint8).copy()
     h, w, _ = rgb.shape
 
-    # Run face detection on a fast downscaled grayscale image
-    max_det = 960.0
+    max_det = 1024.0
     det_scale = min(1.0, max_det / max(w, h))
     small_w = max(1, int(round(w * det_scale)))
     small_h = max(1, int(round(h * det_scale)))
@@ -509,7 +536,7 @@ def apply_face_reshape(
 
     faces_small = face_cascade.detectMultiScale(
         gray_small,
-        scaleFactor=1.12,
+        scaleFactor=1.1,
         minNeighbors=5,
         minSize=(max(32, int(min(small_w, small_h) * 0.06)),) * 2,
     )
@@ -523,8 +550,7 @@ def apply_face_reshape(
         fw = int(round(sw * inv_scale))
         fh = int(round(sh * inv_scale))
 
-        # Tight padded ROI around the face so remap is super fast even on 45MP images
-        pad = int(round(max(fw, fh) * 0.30))
+        pad = int(round(max(fw, fh) * 0.25))
         x0 = max(0, fx - pad)
         y0 = max(0, fy - pad)
         x1 = min(w, fx + fw + pad)
@@ -538,75 +564,65 @@ def apply_face_reshape(
             np.arange(rw, dtype=np.float32),
             np.arange(rh, dtype=np.float32),
         )
-        # Local face coordinates inside ROI
         lfx = float(fx - x0)
         lfy = float(fy - y0)
-        center_x = lfx + fw * 0.5
 
-        # 1. Slim Face: pull left & right cheek/jaw contours smoothly inward
+        # 1. Slim Face: gentle outer-cheek/jawline pull (smaller radius protects nose & mouth)
         if slim > 0.0:
-            shift = fw * 0.085 * slim
-            cheek_r = fw * 0.34
-            # Upper-mid cheeks
+            shift = fw * 0.048 * slim
+            cheek_r = fw * 0.23
             _apply_local_translation(
                 map_x, map_y,
-                lfx + fw * 0.10, lfy + fh * 0.62,
-                lfx + fw * 0.10 + shift, lfy + fh * 0.60,
+                lfx + fw * 0.08, lfy + fh * 0.62,
+                lfx + fw * 0.08 + shift, lfy + fh * 0.61,
                 cheek_r,
             )
             _apply_local_translation(
                 map_x, map_y,
-                lfx + fw * 0.90, lfy + fh * 0.62,
-                lfx + fw * 0.90 - shift, lfy + fh * 0.60,
+                lfx + fw * 0.92, lfy + fh * 0.62,
+                lfx + fw * 0.92 - shift, lfy + fh * 0.61,
                 cheek_r,
             )
-            # Lower jawline
             _apply_local_translation(
                 map_x, map_y,
-                lfx + fw * 0.18, lfy + fh * 0.80,
-                lfx + fw * 0.18 + shift * 0.95, lfy + fh * 0.78,
-                fw * 0.30,
+                lfx + fw * 0.16, lfy + fh * 0.79,
+                lfx + fw * 0.16 + shift * 0.90, lfy + fh * 0.78,
+                fw * 0.21,
             )
             _apply_local_translation(
                 map_x, map_y,
-                lfx + fw * 0.82, lfy + fh * 0.80,
-                lfx + fw * 0.82 - shift * 0.95, lfy + fh * 0.78,
-                fw * 0.30,
+                lfx + fw * 0.84, lfy + fh * 0.79,
+                lfx + fw * 0.84 - shift * 0.90, lfy + fh * 0.78,
+                fw * 0.21,
             )
 
-        # 2. V-Line Chin: gently taper lower chin sides inward and lift chin tip slightly
+        # 2. V-Line Chin: gently taper ONLY lower-outer jaw corners inward (never pinch mouth upward)
         if chin > 0.0:
-            chin_shift = fw * 0.075 * chin
-            chin_r = fw * 0.28
+            chin_shift = fw * 0.042 * chin
+            chin_r = fw * 0.19
             _apply_local_translation(
                 map_x, map_y,
-                lfx + fw * 0.28, lfy + fh * 0.92,
-                lfx + fw * 0.28 + chin_shift, lfy + fh * 0.89,
+                lfx + fw * 0.26, lfy + fh * 0.91,
+                lfx + fw * 0.26 + chin_shift, lfy + fh * 0.90,
                 chin_r,
             )
             _apply_local_translation(
                 map_x, map_y,
-                lfx + fw * 0.72, lfy + fh * 0.92,
-                lfx + fw * 0.72 - chin_shift, lfy + fh * 0.89,
+                lfx + fw * 0.74, lfy + fh * 0.91,
+                lfx + fw * 0.74 - chin_shift, lfy + fh * 0.90,
                 chin_r,
-            )
-            _apply_local_translation(
-                map_x, map_y,
-                center_x, lfy + fh * 0.98,
-                center_x, lfy + fh * 0.98 - fh * 0.045 * chin,
-                fw * 0.24,
             )
 
-        # 3. Big Eyes: smooth radial magnification centered on each eye
+        # 3. Big Eyes: tight, natural eye magnification (avoids warping bangs/eyeliner)
         if eyes_amt > 0.0:
             gray_face = gray_small[sy : sy + sh, sx : sx + sw]
             eyes_small = _detect_eyes_in_face(gray_face, sx, sy, sw, sh)
             for ex_s, ey_s, er_s in eyes_small:
                 ex_roi = ex_s * inv_scale - x0
                 ey_roi = ey_s * inv_scale - y0
-                er_roi = max(fw * 0.14, min(fw * 0.22, er_s * inv_scale))
+                er_roi = max(fw * 0.10, min(fw * 0.15, er_s * inv_scale))
                 _apply_local_magnify(
-                    map_x, map_y, ex_roi, ey_roi, er_roi, 0.28 * eyes_amt
+                    map_x, map_y, ex_roi, ey_roi, er_roi, 0.18 * eyes_amt
                 )
 
         warped_roi = cv2.remap(
