@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEF Studio — 尼康 RAW 转 JPEG 工具</title>
+  <meta name="description" content="本地高精度尼康 RAW（.NEF / .NRW）转 JPEG 网页工具，支持完整保留 EXIF 拍摄信息、自定义 JPEG 画质与分辨率缩放。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23101113'/%3E%3Crect x='11' y='6' width='10' height='20' rx='2.5' fill='%23f5c400'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>NEF Studio</h1>
+          <p>尼康 RAW (.NEF / .NRW) 转 JPEG</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="engine-status" id="engineStatus">引擎检测中…</span>
+      </div>
+    </header>
+
+    <main class="studio-layout">
+      <!-- Left: Dropzone & Queue -->
+      <section class="workspace-pane" aria-label="文件处理区">
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="拖拽或点击选择尼康 RAW 文件">
+          <input type="file" id="fileInput" accept=".nef,.nrw,.NEF,.NRW" multiple hidden />
+          <div class="dropzone-inner">
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </div>
+            <div class="dropzone-copy">
+              <strong>拖拽尼康 RAW 文件到此处，或点击选择</strong>
+              <span>支持 .NEF 与 .NRW 格式，可一次批量添加多张照片</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="queue-header" id="queueHeader" hidden>
+          <div class="queue-stats">
+            <span id="queueCount">0 张照片</span>
+            <span class="dot">·</span>
+            <span id="convertedCount">已转换 0</span>
+          </div>
+          <div class="queue-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="downloadAllBtn" disabled>
+              打包下载 ZIP
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="clearAllBtn">
+              清空列表
+            </button>
+          </div>
+        </div>
+
+        <div class="queue-list" id="queueList" aria-live="polite">
+          <div class="empty-hint" id="emptyHint">
+            <p>所有解码与转换均在本地后端通过 LibRaw (rawpy) 完成，无云端上传，完整保留机身色彩与 EXIF 信息。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Export Settings Panel -->
+      <aside class="controls-pane" aria-label="导出参数设置">
+        <div class="panel-section">
+          <div class="section-head">
+            <label for="qualityRange" class="section-title">JPEG 画质</label>
+            <span class="mono-value" id="qualityValue">92</span>
+          </div>
+          <input type="range" id="qualityRange" class="range-input" min="50" max="100" step="1" value="92" />
+          <div class="preset-row" role="group" aria-label="画质预设">
+            <button type="button" class="chip" data-quality="98">最高 98</button>
+            <button type="button" class="chip active" data-quality="92">推荐 92</button>
+            <button type="button" class="chip" data-quality="82">网页 82</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <span class="section-title">分辨率缩放</span>
+          </div>
+          <div class="segmented" id="resizeModeGroup" role="radiogroup" aria-label="缩放模式">
+            <button type="button" class="seg-btn active" data-mode="original">原图</button>
+            <button type="button" class="seg-btn" data-mode="long_edge">长边</button>
+            <button type="button" class="seg-btn" data-mode="percent">比例</button>
+            <button type="button" class="seg-btn" data-mode="custom">自定义</button>
+          </div>
+
+          <div class="resize-detail" id="resizeLongEdge" hidden>
+            <div class="input-row">
+              <label for="maxLongEdgeInput">最大长边 (px)</label>
+              <input type="number" id="maxLongEdgeInput" class="num-input" min="200" max="12000" value="2560" />
+            </div>
+            <div class="preset-row">
+              <button type="button" class="chip" data-edge="4096">4K (4096)</button>
+              <button type="button" class="chip active" data-edge="2560">2.5K (2560)</button>
+              <button type="button" class="chip" data-edge="1920">1080p (1920)</button>
+            </div>
+          </div>
+
+          <div class="resize-detail" id="resizePercent" hidden>
+            <div class="section-head compact">
+              <label for="scalePercentRange" class="sub-label">缩放比例</label>
+              <span class="mono-value" id="scalePercentValue">50%</span>
+            </div>
+            <input type="range" id="scalePercentRange" class="range-input" min="10" max="100" step="5" value="50" />
+          </div>
+
+          <div class="resize-detail" id="resizeCustom" hidden>
+            <div class="dual-inputs">
+              <div class="field">
+                <label for="customWidth">宽度 (px)</label>
+                <input type="number" id="customWidth" class="num-input" min="100" max="12000" placeholder="自动" />
+              </div>
+              <div class="field">
+                <label for="customHeight">高度 (px)</label>
+                <input type="number" id="customHeight" class="num-input" min="100" max="12000" placeholder="自动" />
+              </div>
+            </div>
+            <p class="field-hint">仅填写宽度或高度时，将自动按原图比例计算另一边。</p>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <span class="section-title">白平衡</span>
+          </div>
+          <div class="segmented" id="wbModeGroup" role="radiogroup" aria-label="白平衡模式">
+            <button type="button" class="seg-btn active" data-wb="camera">相机白平衡</button>
+            <button type="button" class="seg-btn" data-wb="auto">自动白平衡</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <span class="section-title">EXIF 拍摄信息</span>
+          </div>
+          <label class="toggle-row" for="keepExifToggle">
+            <span class="toggle-text">
+              <strong>保留 EXIF 元数据</strong>
+              <small>机身、镜头、光圈、快门、ISO 等</small>
+            </span>
+            <input type="checkbox" id="keepExifToggle" class="toggle-input" checked />
+            <span class="toggle-track" aria-hidden="true"></span>
+          </label>
+
+          <label class="toggle-row sub-toggle" id="stripGpsRow" for="stripGpsToggle">
+            <span class="toggle-text">
+              <strong>移除 GPS 定位信息</strong>
+              <small>分享到网络时保护拍摄地点隐私</small>
+            </span>
+            <input type="checkbox" id="stripGpsToggle" class="toggle-input" />
+            <span class="toggle-track" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <div class="panel-footer">
+          <button type="button" class="btn btn-primary btn-full" id="convertBtn" disabled>
+            开始转换
+          </button>
+          <p class="footer-note" id="convertHint">请先添加 .NEF 或 .NRW 文件</p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal for Preview & EXIF Inspector -->
+  <div class="modal-backdrop" id="previewModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalTitle">照片预览</h2>
+          <p class="modal-subtitle" id="modalSubtitle"></p>
+        </div>
+        <div class="modal-header-actions">
+          <a id="modalDownloadBtn" class="btn btn-primary btn-sm" download>下载 JPEG</a>
+          <button type="button" class="icon-btn" id="closeModalBtn" aria-label="关闭预览">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="preview-stage">
+          <img id="modalImage" alt="转换后的 JPEG 预览图" />
+        </div>
+        <aside class="exif-drawer" aria-label="EXIF 详情">
+          <h3>EXIF 拍摄信息</h3>
+          <dl class="exif-list" id="modalExifList"></dl>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

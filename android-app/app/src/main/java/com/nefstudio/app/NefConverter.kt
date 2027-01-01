@@ -1,0 +1,415 @@
+package com.nefstudio.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.exifinterface.media.ExifInterface
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+enum class ResizePreset {
+    ORIGINAL,
+    LONG_4096,
+    LONG_2560,
+    LONG_1920,
+    PERCENT_50
+}
+
+data class ConvertSettings(
+    val quality: Int = 92,
+    val resizePreset: ResizePreset = ResizePreset.ORIGINAL,
+    val keepExif: Boolean = true,
+    val stripGps: Boolean = false
+)
+
+data class ConvertResult(
+    val outputName: String,
+    val savedUri: Uri,
+    val thumbnail: Bitmap?,
+    val width: Int,
+    val height: Int,
+    val originalSize: Long,
+    val outputSize: Long,
+    val exifSummary: String,
+    val exifPreserved: Boolean
+)
+
+object NefConverter {
+
+    private val STANDARD_EXIF_TAGS = listOf(
+        ExifInterface.TAG_MAKE,
+        ExifInterface.TAG_MODEL,
+        ExifInterface.TAG_LENS_MAKE,
+        ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_LENS_SPECIFICATION,
+        ExifInterface.TAG_FOCAL_LENGTH,
+        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+        ExifInterface.TAG_F_NUMBER,
+        ExifInterface.TAG_APERTURE_VALUE,
+        ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_SHUTTER_SPEED_VALUE,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_EXPOSURE_MODE,
+        ExifInterface.TAG_EXPOSURE_PROGRAM,
+        ExifInterface.TAG_METERING_MODE,
+        ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_FLASH,
+        ExifInterface.TAG_COLOR_SPACE,
+        ExifInterface.TAG_DATETIME_ORIGINAL,
+        ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_DATETIME,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+        ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_ARTIST,
+        ExifInterface.TAG_COPYRIGHT,
+        ExifInterface.TAG_BODY_SERIAL_NUMBER
+    )
+
+    private val GPS_EXIF_TAGS = listOf(
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD
+    )
+
+    fun queryDisplayName(context: Context, uri: Uri): String {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return c.getString(idx) ?: "photo.NEF"
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "photo.NEF"
+    }
+
+    fun convertUri(context: Context, sourceUri: Uri, settings: ConvertSettings): ConvertResult {
+        val displayName = queryDisplayName(context, sourceUri)
+        val stem = displayName.substringBeforeLast('.', displayName)
+        val outputName = "$stem.jpg"
+
+        val tempRaw = File(context.cacheDir, "raw_${System.nanoTime()}.nef")
+        val tempJpg = File(context.cacheDir, "out_${System.nanoTime()}.jpg")
+
+        try {
+            // 1. Copy source URI to temporary file for reliable EXIF + RAW decoding
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(tempRaw).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: throw IllegalStateException("无法读取所选文件")
+
+            val originalSize = tempRaw.length()
+
+            // 2. Read EXIF from source NEF/NRW
+            val sourceExif = runCatching { ExifInterface(tempRaw.absolutePath) }.getOrNull()
+            val orientation = sourceExif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            ) ?: ExifInterface.ORIENTATION_NORMAL
+
+            // 3. Decode NEF/NRW using Android RAW decoder + embedded full-res JPEG fallback
+            var bitmap = decodeNikonRaw(tempRaw)
+                ?: throw IllegalArgumentException("无法解析该文件，请确认是有效的尼康 .NEF / .NRW 文件")
+
+            // 4. Apply EXIF orientation so pixels are upright
+            val rotated = applyOrientation(bitmap, orientation)
+            if (rotated !== bitmap) {
+                bitmap.recycle()
+                bitmap = rotated
+            }
+
+            // 5. Resize if requested
+            val resized = resizeBitmap(bitmap, settings.resizePreset)
+            if (resized !== bitmap) {
+                bitmap.recycle()
+                bitmap = resized
+            }
+
+            val outW = bitmap.width
+            val outH = bitmap.height
+
+            // 6. Compress to JPEG
+            FileOutputStream(tempJpg).use { fos ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, settings.quality.coerceIn(50, 100), fos)
+            }
+
+            // Create small thumbnail for UI list before recycling full bitmap
+            val thumb = createThumbnail(bitmap)
+            bitmap.recycle()
+
+            // 7. Copy EXIF metadata into output JPEG
+            var exifPreserved = false
+            if (settings.keepExif && sourceExif != null) {
+                exifPreserved = runCatching {
+                    val dstExif = ExifInterface(tempJpg.absolutePath)
+                    for (tag in STANDARD_EXIF_TAGS) {
+                        val v = sourceExif.getAttribute(tag)
+                        if (!v.isNullOrBlank()) {
+                            dstExif.setAttribute(tag, v)
+                        }
+                    }
+                    if (!settings.stripGps) {
+                        for (tag in GPS_EXIF_TAGS) {
+                            val v = sourceExif.getAttribute(tag)
+                            if (!v.isNullOrBlank()) {
+                                dstExif.setAttribute(tag, v)
+                            }
+                        }
+                    }
+                    dstExif.setAttribute(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL.toString()
+                    )
+                    dstExif.setAttribute(ExifInterface.TAG_IMAGE_WIDTH, outW.toString())
+                    dstExif.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, outH.toString())
+                    dstExif.saveAttributes()
+                    true
+                }.getOrDefault(false)
+            }
+
+            val outputSize = tempJpg.length()
+            val savedUri = saveJpegToGallery(context, tempJpg, outputName)
+            val summary = buildExifSummary(sourceExif)
+
+            return ConvertResult(
+                outputName = outputName,
+                savedUri = savedUri,
+                thumbnail = thumb,
+                width = outW,
+                height = outH,
+                originalSize = originalSize,
+                outputSize = outputSize,
+                exifSummary = summary,
+                exifPreserved = exifPreserved
+            )
+        } finally {
+            tempRaw.delete()
+            tempJpg.delete()
+        }
+    }
+
+    /**
+     * Decodes a Nikon .NEF / .NRW file by comparing Android's built-in RAW codec against
+     * the largest embedded JPEG preview inside the NEF container, selecting the highest-resolution result.
+     */
+    private fun decodeNikonRaw(rawFile: File): Bitmap? {
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val nativeBmp = runCatching { BitmapFactory.decodeFile(rawFile.absolutePath, opts) }.getOrNull()
+        val embeddedJpegBytes = runCatching { extractLargestEmbeddedJpeg(rawFile) }.getOrNull()
+        val embeddedBmp = if (embeddedJpegBytes != null) {
+            runCatching {
+                BitmapFactory.decodeByteArray(embeddedJpegBytes, 0, embeddedJpegBytes.size, opts)
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        if (nativeBmp == null) return embeddedBmp
+        if (embeddedBmp == null) return nativeBmp
+
+        val nativePixels = nativeBmp.width.toLong() * nativeBmp.height.toLong()
+        val embeddedPixels = embeddedBmp.width.toLong() * embeddedBmp.height.toLong()
+        return if (embeddedPixels > nativePixels) {
+            nativeBmp.recycle()
+            embeddedBmp
+        } else {
+            embeddedBmp.recycle()
+            nativeBmp
+        }
+    }
+
+    /**
+     * Scans a Nikon NEF/NRW file for embedded JPEG streams (SOI: FF D8 FF ... EOI: FF D9)
+     * and returns the largest valid JPEG payload (Nikon stores full-res previews inside NEF).
+     */
+    private fun extractLargestEmbeddedJpeg(file: File): ByteArray? {
+        val bytes = file.readBytes()
+        val n = bytes.size
+        var bestStart = -1
+        var bestLen = 0
+        var i = 0
+
+        while (i < n - 3) {
+            if (bytes[i] == 0xFF.toByte() &&
+                bytes[i + 1] == 0xD8.toByte() &&
+                bytes[i + 2] == 0xFF.toByte()
+            ) {
+                val start = i
+                // Walk JPEG markers to find matching EOI (FF D9)
+                var pos = i + 2
+                var foundEnd = -1
+                while (pos < n - 1) {
+                    if (bytes[pos] != 0xFF.toByte()) {
+                        pos++
+                        continue
+                    }
+                    val marker = bytes[pos + 1].toInt() and 0xFF
+                    if (marker == 0xD9) {
+                        foundEnd = pos + 2
+                        break
+                    }
+                    if (marker == 0x00 || marker == 0xFF || (marker in 0xD0..0xD8) || marker == 0x01) {
+                        pos += 2
+                        continue
+                    }
+                    if (marker == 0xDA) {
+                        // Start of Scan: scan entropy-coded data until unescaped FF D9
+                        pos += 2
+                        if (pos + 2 <= n) {
+                            val sosLen = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
+                            pos += sosLen
+                        }
+                        while (pos < n - 1) {
+                            if (bytes[pos] == 0xFF.toByte() && bytes[pos + 1] == 0xD9.toByte()) {
+                                foundEnd = pos + 2
+                                break
+                            }
+                            pos++
+                        }
+                        break
+                    }
+                    if (pos + 3 >= n) break
+                    val segLen = ((bytes[pos + 2].toInt() and 0xFF) shl 8) or (bytes[pos + 3].toInt() and 0xFF)
+                    if (segLen < 2) break
+                    pos += 2 + segLen
+                }
+
+                if (foundEnd > start) {
+                    val len = foundEnd - start
+                    if (len > bestLen && len > 20_000) {
+                        bestStart = start
+                        bestLen = len
+                    }
+                    i = foundEnd
+                    continue
+                }
+            }
+            i++
+        }
+
+        return if (bestStart >= 0 && bestLen > 0) {
+            bytes.copyOfRange(bestStart, bestStart + bestLen)
+        } else {
+            null
+        }
+    }
+
+    private fun applyOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    private fun resizeBitmap(bitmap: Bitmap, preset: ResizePreset): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val longEdge = max(w, h)
+
+        val scale = when (preset) {
+            ResizePreset.ORIGINAL -> 1.0
+            ResizePreset.LONG_4096 -> if (longEdge > 4096) 4096.0 / longEdge else 1.0
+            ResizePreset.LONG_2560 -> if (longEdge > 2560) 2560.0 / longEdge else 1.0
+            ResizePreset.LONG_1920 -> if (longEdge > 1920) 1920.0 / longEdge else 1.0
+            ResizePreset.PERCENT_50 -> 0.5
+        }
+        if (scale >= 0.999) return bitmap
+
+        val targetW = max(1, (w * scale).roundToInt())
+        val targetH = max(1, (h * scale).roundToInt())
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+    }
+
+    private fun createThumbnail(bitmap: Bitmap): Bitmap {
+        val maxSide = 220
+        val scale = maxSide.toFloat() / max(bitmap.width, bitmap.height).toFloat()
+        if (scale >= 1f) return bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val tw = max(1, (bitmap.width * scale).roundToInt())
+        val th = max(1, (bitmap.height * scale).roundToInt())
+        return Bitmap.createScaledBitmap(bitmap, tw, th, true)
+    }
+
+    private fun saveJpegToGallery(context: Context, jpgFile: File, displayName: String): Uri {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NEF Studio")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val uri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("无法写入系统相册")
+
+        resolver.openOutputStream(uri)?.use { out ->
+            FileInputStream(jpgFile).use { input ->
+                input.copyTo(out)
+            }
+        } ?: throw IllegalStateException("无法打开相册输出流")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        return uri
+    }
+
+    private fun buildExifSummary(exif: ExifInterface?): String {
+        if (exif == null) return "无 EXIF 信息"
+        val parts = mutableListOf<String>()
+        exif.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            parts.add(it)
+        }
+        exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0).takeIf { it > 0 }?.let {
+            parts.add("${it.roundToInt()}mm")
+        }
+        exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0).takeIf { it > 0 }?.let {
+            val formatted = if (it % 1.0 == 0.0) it.toInt().toString() else String.format("%.1f", it)
+            parts.add("f/$formatted")
+        }
+        exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, -1.0).takeIf { it > 0 }?.let {
+            if (it < 1.0) {
+                parts.add("1/${(1.0 / it).roundToInt()}s")
+            } else {
+                parts.add("${String.format("%.1f", it)}s")
+            }
+        }
+        exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            parts.add("ISO $it")
+        }
+        return if (parts.isEmpty()) "EXIF 已保留" else parts.joinToString(" · ")
+    }
+}

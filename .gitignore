@@ -1,0 +1,12 @@
+.venv/
+.venv-win/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+*.log
