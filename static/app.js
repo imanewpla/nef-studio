@@ -11,6 +11,9 @@
     stripGps: false,
     wbMode: "camera",
     beautyLevel: 0,
+    slimFace: 0,
+    bigEyes: 0,
+    chinReshape: 0,
     isConverting: false,
   };
 
@@ -47,6 +50,14 @@
   const beautyRange = document.getElementById("beautyRange");
   const beautyValue = document.getElementById("beautyValue");
   const beautyChips = document.querySelectorAll("[data-beauty]");
+  const reshapeSummary = document.getElementById("reshapeSummary");
+  const reshapeChips = document.querySelectorAll("[data-reshape]");
+  const slimFaceRange = document.getElementById("slimFaceRange");
+  const slimFaceValue = document.getElementById("slimFaceValue");
+  const bigEyesRange = document.getElementById("bigEyesRange");
+  const bigEyesValue = document.getElementById("bigEyesValue");
+  const chinReshapeRange = document.getElementById("chinReshapeRange");
+  const chinReshapeValue = document.getElementById("chinReshapeValue");
   const keepExifToggle = document.getElementById("keepExifToggle");
   const stripGpsToggle = document.getElementById("stripGpsToggle");
   const stripGpsRow = document.getElementById("stripGpsRow");
@@ -315,6 +326,9 @@
       fd.append("strip_gps", String(state.stripGps));
       fd.append("wb_mode", state.wbMode);
       fd.append("beauty_level", String(state.beautyLevel));
+      fd.append("slim_face", String(state.slimFace));
+      fd.append("big_eyes", String(state.bigEyes));
+      fd.append("chin_reshape", String(state.chinReshape));
 
       try {
         const res = await fetch("/api/convert", { method: "POST", body: fd });
@@ -400,6 +414,12 @@
       ["原图尺寸", `${r.original_dimensions.width} × ${r.original_dimensions.height}`],
       ["输出尺寸", `${r.output_dimensions.width} × ${r.output_dimensions.height}`],
       ["一键美颜", r.beauty_level > 0 ? `${r.beauty_level}%` : "关闭"],
+      [
+        "脸型塑形",
+        r.slim_face || r.big_eyes || r.chin_reshape
+          ? `瘦脸 ${r.slim_face}% · 大眼 ${r.big_eyes}% · V脸 ${r.chin_reshape}%`
+          : "关闭",
+      ],
       ["EXIF 写入", r.exif_preserved ? "已保留" : "未写入"],
     ].filter(([, val]) => val !== null && val !== undefined && val !== "");
 
@@ -541,6 +561,69 @@
   beautyRange.addEventListener("input", (e) => setBeautyLevel(e.target.value));
   beautyChips.forEach((chip) => {
     chip.addEventListener("click", () => setBeautyLevel(chip.dataset.beauty));
+  });
+
+  // Face reshaping controls
+  function syncReshapeUi() {
+    slimFaceRange.value = String(state.slimFace);
+    slimFaceValue.textContent = `${state.slimFace}%`;
+    bigEyesRange.value = String(state.bigEyes);
+    bigEyesValue.textContent = `${state.bigEyes}%`;
+    chinReshapeRange.value = String(state.chinReshape);
+    chinReshapeValue.textContent = `${state.chinReshape}%`;
+
+    const isOff = state.slimFace === 0 && state.bigEyes === 0 && state.chinReshape === 0;
+    const isNatural = state.slimFace === 25 && state.bigEyes === 20 && state.chinReshape === 20;
+    const isStudio = state.slimFace === 55 && state.bigEyes === 40 && state.chinReshape === 45;
+
+    reshapeSummary.textContent = isOff
+      ? "关闭"
+      : isNatural
+      ? "自然微调"
+      : isStudio
+      ? "精致上镜"
+      : "自定义";
+
+    reshapeChips.forEach((c) => {
+      const k = c.dataset.reshape;
+      c.classList.toggle(
+        "active",
+        (k === "off" && isOff) || (k === "natural" && isNatural) || (k === "studio" && isStudio)
+      );
+    });
+  }
+
+  reshapeChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const preset = chip.dataset.reshape;
+      if (preset === "off") {
+        state.slimFace = 0;
+        state.bigEyes = 0;
+        state.chinReshape = 0;
+      } else if (preset === "natural") {
+        state.slimFace = 25;
+        state.bigEyes = 20;
+        state.chinReshape = 20;
+      } else if (preset === "studio") {
+        state.slimFace = 55;
+        state.bigEyes = 40;
+        state.chinReshape = 45;
+      }
+      syncReshapeUi();
+    });
+  });
+
+  slimFaceRange.addEventListener("input", (e) => {
+    state.slimFace = Number(e.target.value);
+    syncReshapeUi();
+  });
+  bigEyesRange.addEventListener("input", (e) => {
+    state.bigEyes = Number(e.target.value);
+    syncReshapeUi();
+  });
+  chinReshapeRange.addEventListener("input", (e) => {
+    state.chinReshape = Number(e.target.value);
+    syncReshapeUi();
   });
 
   // EXIF toggles

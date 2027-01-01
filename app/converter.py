@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import cv2
 import exifread
 import numpy as np
 import piexif
@@ -30,6 +31,9 @@ class ConvertOptions:
     strip_gps: bool = False
     wb_mode: str = "camera"  # camera | auto
     beauty_level: int = 0  # 0 (off) .. 100 (max)
+    slim_face: int = 0  # 0..100
+    big_eyes: int = 0  # 0..100
+    chin_reshape: int = 0  # 0..100
 
 
 def has_exiftool() -> bool:
@@ -378,12 +382,251 @@ def apply_beauty_filter(img: Image.Image, level: int) -> Image.Image:
     return Image.fromarray(out.astype(np.uint8), mode="RGB")
 
 
+def _apply_local_translation(
+    map_x: np.ndarray,
+    map_y: np.ndarray,
+    cx: float,
+    cy: float,
+    tx: float,
+    ty: float,
+    radius: float,
+) -> None:
+    """In-place inverse Liquify translation warp pushing (cx, cy) toward (tx, ty)."""
+    if radius <= 1.0:
+        return
+    dx = map_x - cx
+    dy = map_y - cy
+    dist_sq = dx * dx + dy * dy
+    r_sq = radius * radius
+    mask = dist_sq < r_sq
+    if not np.any(mask):
+        return
+    # Smooth C2 falloff: ((r^2 - d^2) / (r^2 - d^2 + m^2))^2
+    mx = tx - cx
+    my = ty - cy
+    m_sq = mx * mx + my * my
+    d_sq_m = dist_sq[mask]
+    ratio = (r_sq - d_sq_m) / (r_sq - d_sq_m + m_sq + 1e-6)
+    weight = ratio * ratio
+    map_x[mask] -= weight * mx
+    map_y[mask] -= weight * my
+
+
+def _apply_local_magnify(
+    map_x: np.ndarray,
+    map_y: np.ndarray,
+    cx: float,
+    cy: float,
+    radius: float,
+    strength: float,
+) -> None:
+    """In-place inverse radial magnification warp (used for natural eye enlargement)."""
+    if radius <= 1.0 or strength <= 0.0:
+        return
+    dx = map_x - cx
+    dy = map_y - cy
+    dist_sq = dx * dx + dy * dy
+    r_sq = radius * radius
+    mask = dist_sq < r_sq
+    if not np.any(mask):
+        return
+    norm = 1.0 - dist_sq[mask] / r_sq
+    scale = 1.0 - strength * (norm * norm)
+    map_x[mask] = cx + dx[mask] * scale
+    map_y[mask] = cy + dy[mask] * scale
+
+
+def _detect_eyes_in_face(
+    gray_face: np.ndarray, fx: int, fy: int, fw: int, fh: int
+) -> list[tuple[float, float, float]]:
+    """Detect left and right eye centers in upper face; fallback to anatomical positions."""
+    upper_h = max(1, int(fh * 0.58))
+    upper = gray_face[0:upper_h, :]
+    eye_xml = str(Path(cv2.data.haarcascades) / "haarcascade_eye.xml")
+    eye_cascade = cv2.CascadeClassifier(eye_xml)
+
+    candidates: list[tuple[float, float, float]] = []
+    if not eye_cascade.empty():
+        min_eye = max(12, int(fw * 0.12))
+        detected = eye_cascade.detectMultiScale(
+            upper, scaleFactor=1.1, minNeighbors=4, minSize=(min_eye, min_eye)
+        )
+        for ex, ey, ew, eh in detected:
+            ecx = fx + ex + ew * 0.5
+            ecy = fy + ey + eh * 0.5
+            # Keep eyes inside plausible upper-face band
+            if 0.18 * fh <= (ecy - fy) <= 0.55 * fh:
+                candidates.append((ecx, ecy, max(ew, eh) * 0.65))
+
+    left_eyes = [c for c in candidates if c[0] < fx + fw * 0.5]
+    right_eyes = [c for c in candidates if c[0] >= fx + fw * 0.5]
+
+    eyes: list[tuple[float, float, float]] = []
+    if left_eyes:
+        eyes.append(max(left_eyes, key=lambda c: c[2]))
+    else:
+        eyes.append((fx + fw * 0.30, fy + fh * 0.38, fw * 0.15))
+
+    if right_eyes:
+        eyes.append(max(right_eyes, key=lambda c: c[2]))
+    else:
+        eyes.append((fx + fw * 0.70, fy + fh * 0.38, fw * 0.15))
+
+    return eyes
+
+
+def apply_face_reshape(
+    img: Image.Image,
+    slim_face: int = 0,
+    big_eyes: int = 0,
+    chin_reshape: int = 0,
+) -> tuple[Image.Image, int]:
+    """Detect faces and apply natural ROI-scoped Liquify reshaping (slim face, big eyes, V-line chin)."""
+    slim = max(0, min(100, int(slim_face))) / 100.0
+    eyes_amt = max(0, min(100, int(big_eyes))) / 100.0
+    chin = max(0, min(100, int(chin_reshape))) / 100.0
+
+    if slim <= 0.0 and eyes_amt <= 0.0 and chin <= 0.0:
+        return img, 0
+
+    rgb = np.asarray(img, dtype=np.uint8).copy()
+    h, w, _ = rgb.shape
+
+    # Run face detection on a fast downscaled grayscale image
+    max_det = 960.0
+    det_scale = min(1.0, max_det / max(w, h))
+    small_w = max(1, int(round(w * det_scale)))
+    small_h = max(1, int(round(h * det_scale)))
+    gray_small = cv2.cvtColor(
+        cv2.resize(rgb, (small_w, small_h), interpolation=cv2.INTER_AREA),
+        cv2.COLOR_RGB2GRAY,
+    )
+
+    face_xml = str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml")
+    face_cascade = cv2.CascadeClassifier(face_xml)
+    if face_cascade.empty():
+        return img, 0
+
+    faces_small = face_cascade.detectMultiScale(
+        gray_small,
+        scaleFactor=1.12,
+        minNeighbors=5,
+        minSize=(max(32, int(min(small_w, small_h) * 0.06)),) * 2,
+    )
+    if len(faces_small) == 0:
+        return img, 0
+
+    inv_scale = 1.0 / det_scale
+    for sx, sy, sw, sh in faces_small:
+        fx = int(round(sx * inv_scale))
+        fy = int(round(sy * inv_scale))
+        fw = int(round(sw * inv_scale))
+        fh = int(round(sh * inv_scale))
+
+        # Tight padded ROI around the face so remap is super fast even on 45MP images
+        pad = int(round(max(fw, fh) * 0.30))
+        x0 = max(0, fx - pad)
+        y0 = max(0, fy - pad)
+        x1 = min(w, fx + fw + pad)
+        y1 = min(h, fy + fh + pad)
+        roi = rgb[y0:y1, x0:x1]
+        rh, rw, _ = roi.shape
+        if rh < 16 or rw < 16:
+            continue
+
+        map_x, map_y = np.meshgrid(
+            np.arange(rw, dtype=np.float32),
+            np.arange(rh, dtype=np.float32),
+        )
+        # Local face coordinates inside ROI
+        lfx = float(fx - x0)
+        lfy = float(fy - y0)
+        center_x = lfx + fw * 0.5
+
+        # 1. Slim Face: pull left & right cheek/jaw contours smoothly inward
+        if slim > 0.0:
+            shift = fw * 0.085 * slim
+            cheek_r = fw * 0.34
+            # Upper-mid cheeks
+            _apply_local_translation(
+                map_x, map_y,
+                lfx + fw * 0.10, lfy + fh * 0.62,
+                lfx + fw * 0.10 + shift, lfy + fh * 0.60,
+                cheek_r,
+            )
+            _apply_local_translation(
+                map_x, map_y,
+                lfx + fw * 0.90, lfy + fh * 0.62,
+                lfx + fw * 0.90 - shift, lfy + fh * 0.60,
+                cheek_r,
+            )
+            # Lower jawline
+            _apply_local_translation(
+                map_x, map_y,
+                lfx + fw * 0.18, lfy + fh * 0.80,
+                lfx + fw * 0.18 + shift * 0.95, lfy + fh * 0.78,
+                fw * 0.30,
+            )
+            _apply_local_translation(
+                map_x, map_y,
+                lfx + fw * 0.82, lfy + fh * 0.80,
+                lfx + fw * 0.82 - shift * 0.95, lfy + fh * 0.78,
+                fw * 0.30,
+            )
+
+        # 2. V-Line Chin: gently taper lower chin sides inward and lift chin tip slightly
+        if chin > 0.0:
+            chin_shift = fw * 0.075 * chin
+            chin_r = fw * 0.28
+            _apply_local_translation(
+                map_x, map_y,
+                lfx + fw * 0.28, lfy + fh * 0.92,
+                lfx + fw * 0.28 + chin_shift, lfy + fh * 0.89,
+                chin_r,
+            )
+            _apply_local_translation(
+                map_x, map_y,
+                lfx + fw * 0.72, lfy + fh * 0.92,
+                lfx + fw * 0.72 - chin_shift, lfy + fh * 0.89,
+                chin_r,
+            )
+            _apply_local_translation(
+                map_x, map_y,
+                center_x, lfy + fh * 0.98,
+                center_x, lfy + fh * 0.98 - fh * 0.045 * chin,
+                fw * 0.24,
+            )
+
+        # 3. Big Eyes: smooth radial magnification centered on each eye
+        if eyes_amt > 0.0:
+            gray_face = gray_small[sy : sy + sh, sx : sx + sw]
+            eyes_small = _detect_eyes_in_face(gray_face, sx, sy, sw, sh)
+            for ex_s, ey_s, er_s in eyes_small:
+                ex_roi = ex_s * inv_scale - x0
+                ey_roi = ey_s * inv_scale - y0
+                er_roi = max(fw * 0.14, min(fw * 0.22, er_s * inv_scale))
+                _apply_local_magnify(
+                    map_x, map_y, ex_roi, ey_roi, er_roi, 0.28 * eyes_amt
+                )
+
+        warped_roi = cv2.remap(
+            roi,
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REFLECT_101,
+        )
+        rgb[y0:y1, x0:x1] = warped_roi
+
+    return Image.fromarray(rgb, mode="RGB"), int(len(faces_small))
+
+
 def convert_raw_to_jpeg(
     src_raw: Path,
     dst_jpg: Path,
     options: ConvertOptions,
 ) -> dict[str, Any]:
-    """Decode a Nikon RAW file (.NEF/.NRW) and save as JPEG with optional resize, beauty & EXIF."""
+    """Decode a Nikon RAW file (.NEF/.NRW) and save as JPEG with optional resize, beauty, reshape & EXIF."""
     t0 = time.perf_counter()
 
     ext = src_raw.suffix.lower()
@@ -394,6 +637,9 @@ def convert_raw_to_jpeg(
 
     quality = max(1, min(100, int(options.quality)))
     beauty_level = max(0, min(100, int(options.beauty_level)))
+    slim_face = max(0, min(100, int(options.slim_face)))
+    big_eyes = max(0, min(100, int(options.big_eyes)))
+    chin_reshape = max(0, min(100, int(options.chin_reshape)))
 
     # 1. Extract EXIF summary before processing
     exif_summary = extract_exif_summary(src_raw)
@@ -421,11 +667,16 @@ def convert_raw_to_jpeg(
     if (target_w, target_h) != (orig_w, orig_h):
         img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    # 4. Apply portrait beauty filter if enabled
+    # 4. Apply portrait face reshaping (slim face, big eyes, V-line chin)
+    faces_detected = 0
+    if slim_face > 0 or big_eyes > 0 or chin_reshape > 0:
+        img, faces_detected = apply_face_reshape(img, slim_face, big_eyes, chin_reshape)
+
+    # 5. Apply portrait beauty filter (skin smoothing, brightening, rosy tone)
     if beauty_level > 0:
         img = apply_beauty_filter(img, beauty_level)
 
-    # 5. Save JPEG with high-quality subsampling for high quality settings
+    # 6. Save JPEG with high-quality subsampling for high quality settings
     subsampling = 0 if quality >= 90 else 2
     dst_jpg.parent.mkdir(parents=True, exist_ok=True)
     img.save(
@@ -436,7 +687,7 @@ def convert_raw_to_jpeg(
         subsampling=subsampling,
     )
 
-    # 6. Preserve EXIF metadata
+    # 7. Preserve EXIF metadata
     exif_preserved = False
     if options.keep_exif:
         if has_exiftool():
@@ -456,5 +707,9 @@ def convert_raw_to_jpeg(
         "exif": exif_summary,
         "exif_preserved": exif_preserved,
         "beauty_level": beauty_level,
+        "slim_face": slim_face,
+        "big_eyes": big_eyes,
+        "chin_reshape": chin_reshape,
+        "faces_detected": faces_detected,
         "duration_ms": duration_ms,
     }

@@ -27,6 +27,9 @@ class MainActivity : AppCompatActivity() {
     private val selectedUris = mutableListOf<Uri>()
     private var quality = 92
     private var beautyLevel = 0
+    private var slimFace = 0
+    private var bigEyes = 0
+    private var chinReshape = 0
 
     private lateinit var btnPickFiles: MaterialButton
     private lateinit var tvSelectedSummary: TextView
@@ -42,6 +45,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnB30: MaterialButton
     private lateinit var btnB60: MaterialButton
     private lateinit var btnB90: MaterialButton
+    private lateinit var tvReshapeSummary: TextView
+    private lateinit var btnROff: MaterialButton
+    private lateinit var btnRNatural: MaterialButton
+    private lateinit var btnRStudio: MaterialButton
+    private lateinit var tvSlimFaceValue: TextView
+    private lateinit var seekSlimFace: SeekBar
+    private lateinit var tvBigEyesValue: TextView
+    private lateinit var seekBigEyes: SeekBar
+    private lateinit var tvChinReshapeValue: TextView
+    private lateinit var seekChinReshape: SeekBar
     private lateinit var swKeepExif: SwitchMaterial
     private lateinit var swStripGps: SwitchMaterial
     private lateinit var btnConvert: MaterialButton
@@ -87,6 +100,16 @@ class MainActivity : AppCompatActivity() {
         btnB30 = findViewById(R.id.btnB30)
         btnB60 = findViewById(R.id.btnB60)
         btnB90 = findViewById(R.id.btnB90)
+        tvReshapeSummary = findViewById(R.id.tvReshapeSummary)
+        btnROff = findViewById(R.id.btnROff)
+        btnRNatural = findViewById(R.id.btnRNatural)
+        btnRStudio = findViewById(R.id.btnRStudio)
+        tvSlimFaceValue = findViewById(R.id.tvSlimFaceValue)
+        seekSlimFace = findViewById(R.id.seekSlimFace)
+        tvBigEyesValue = findViewById(R.id.tvBigEyesValue)
+        seekBigEyes = findViewById(R.id.seekBigEyes)
+        tvChinReshapeValue = findViewById(R.id.tvChinReshapeValue)
+        seekChinReshape = findViewById(R.id.seekChinReshape)
         swKeepExif = findViewById(R.id.swKeepExif)
         swStripGps = findViewById(R.id.swStripGps)
         btnConvert = findViewById(R.id.btnConvert)
@@ -122,6 +145,41 @@ class MainActivity : AppCompatActivity() {
         btnB30.setOnClickListener { setBeautyLevel(30, false) }
         btnB60.setOnClickListener { setBeautyLevel(60, false) }
         btnB90.setOnClickListener { setBeautyLevel(90, false) }
+
+        btnROff.setOnClickListener {
+            slimFace = 0; bigEyes = 0; chinReshape = 0
+            syncReshapeUi(fromSeekBar = false)
+        }
+        btnRNatural.setOnClickListener {
+            slimFace = 25; bigEyes = 20; chinReshape = 20
+            syncReshapeUi(fromSeekBar = false)
+        }
+        btnRStudio.setOnClickListener {
+            slimFace = 55; bigEyes = 40; chinReshape = 45
+            syncReshapeUi(fromSeekBar = false)
+        }
+
+        seekSlimFace.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) { slimFace = progress; syncReshapeUi(true) }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        seekBigEyes.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) { bigEyes = progress; syncReshapeUi(true) }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        seekChinReshape.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) { chinReshape = progress; syncReshapeUi(true) }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
 
         swKeepExif.setOnCheckedChangeListener { _, isChecked ->
             swStripGps.isEnabled = isChecked
@@ -160,6 +218,31 @@ class MainActivity : AppCompatActivity() {
         stylePresetButton(btnB90, beautyLevel == 90)
     }
 
+    private fun syncReshapeUi(fromSeekBar: Boolean) {
+        if (!fromSeekBar) {
+            seekSlimFace.progress = slimFace
+            seekBigEyes.progress = bigEyes
+            seekChinReshape.progress = chinReshape
+        }
+        tvSlimFaceValue.text = "${slimFace}%"
+        tvBigEyesValue.text = "${bigEyes}%"
+        tvChinReshapeValue.text = "${chinReshape}%"
+
+        val isOff = slimFace == 0 && bigEyes == 0 && chinReshape == 0
+        val isNatural = slimFace == 25 && bigEyes == 20 && chinReshape == 20
+        val isStudio = slimFace == 55 && bigEyes == 40 && chinReshape == 45
+
+        tvReshapeSummary.text = when {
+            isOff -> "关闭"
+            isNatural -> "自然微调"
+            isStudio -> "精致上镜"
+            else -> "自定义"
+        }
+        stylePresetButton(btnROff, isOff)
+        stylePresetButton(btnRNatural, isNatural)
+        stylePresetButton(btnRStudio, isStudio)
+    }
+
     private fun stylePresetButton(btn: MaterialButton, active: Boolean) {
         val color = ContextCompat.getColor(this, if (active) R.color.accent else R.color.text_secondary)
         val stroke = ContextCompat.getColor(this, if (active) R.color.accent else R.color.border_subtle)
@@ -196,7 +279,10 @@ class MainActivity : AppCompatActivity() {
             resizePreset = preset,
             keepExif = swKeepExif.isChecked,
             stripGps = swStripGps.isChecked,
-            beautyLevel = beautyLevel
+            beautyLevel = beautyLevel,
+            slimFace = slimFace,
+            bigEyes = bigEyes,
+            chinReshape = chinReshape
         )
     }
 

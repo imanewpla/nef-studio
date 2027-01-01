@@ -157,6 +157,36 @@
 
         <div class="panel-section">
           <div class="section-head">
+            <span class="section-title">脸型塑形</span>
+            <span class="mono-value" id="reshapeSummary">关闭</span>
+          </div>
+          <div class="preset-row" role="group" aria-label="脸型塑形预设">
+            <button type="button" class="chip active" data-reshape="off">关闭</button>
+            <button type="button" class="chip" data-reshape="natural">自然微调</button>
+            <button type="button" class="chip" data-reshape="studio">精致上镜</button>
+          </div>
+          <div class="section-head compact">
+            <label for="slimFaceRange" class="sub-label">瘦脸</label>
+            <span class="mono-value" id="slimFaceValue">0%</span>
+          </div>
+          <input type="range" id="slimFaceRange" class="range-input" min="0" max="100" step="5" value="0" />
+
+          <div class="section-head compact">
+            <label for="bigEyesRange" class="sub-label">大眼</label>
+            <span class="mono-value" id="bigEyesValue">0%</span>
+          </div>
+          <input type="range" id="bigEyesRange" class="range-input" min="0" max="100" step="5" value="0" />
+
+          <div class="section-head compact">
+            <label for="chinReshapeRange" class="sub-label">瘦下巴 / V脸</label>
+            <span class="mono-value" id="chinReshapeValue">0%</span>
+          </div>
+          <input type="range" id="chinReshapeRange" class="range-input" min="0" max="100" step="5" value="0" />
+          <p class="field-hint">自动识别人脸与眼部区域进行局部液化，非人像照片自动跳过</p>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
             <span class="section-title">EXIF 拍摄信息</span>
           </div>
           <label class="toggle-row" for="keepExifToggle">

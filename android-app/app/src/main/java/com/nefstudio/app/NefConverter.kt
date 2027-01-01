@@ -4,19 +4,28 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class ResizePreset {
@@ -32,7 +41,10 @@ data class ConvertSettings(
     val resizePreset: ResizePreset = ResizePreset.ORIGINAL,
     val keepExif: Boolean = true,
     val stripGps: Boolean = false,
-    val beautyLevel: Int = 0
+    val beautyLevel: Int = 0,
+    val slimFace: Int = 0,
+    val bigEyes: Int = 0,
+    val chinReshape: Int = 0
 )
 
 data class ConvertResult(
@@ -45,7 +57,10 @@ data class ConvertResult(
     val outputSize: Long,
     val exifSummary: String,
     val exifPreserved: Boolean,
-    val beautyLevel: Int = 0
+    val beautyLevel: Int = 0,
+    val slimFace: Int = 0,
+    val bigEyes: Int = 0,
+    val chinReshape: Int = 0
 )
 
 object NefConverter {
@@ -145,7 +160,21 @@ object NefConverter {
                 bitmap = resized
             }
 
-            // 6. Apply portrait beauty filter if enabled
+            // 6. Apply ML Kit face contour detection + mesh Liquify reshaping
+            val slimFace = settings.slimFace.coerceIn(0, 100)
+            val bigEyes = settings.bigEyes.coerceIn(0, 100)
+            val chinReshape = settings.chinReshape.coerceIn(0, 100)
+            if (slimFace > 0 || bigEyes > 0 || chinReshape > 0) {
+                val reshaped = runCatching {
+                    applyFaceReshape(bitmap, slimFace, bigEyes, chinReshape)
+                }.getOrDefault(bitmap)
+                if (reshaped !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = reshaped
+                }
+            }
+
+            // 7. Apply portrait beauty filter if enabled
             val beautyLevel = settings.beautyLevel.coerceIn(0, 100)
             if (beautyLevel > 0) {
                 val beautified = applyBeautyFilter(bitmap, beautyLevel)
@@ -158,7 +187,7 @@ object NefConverter {
             val outW = bitmap.width
             val outH = bitmap.height
 
-            // 7. Compress to JPEG
+            // 8. Compress to JPEG
             FileOutputStream(tempJpg).use { fos ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, settings.quality.coerceIn(50, 100), fos)
             }
@@ -167,7 +196,7 @@ object NefConverter {
             val thumb = createThumbnail(bitmap)
             bitmap.recycle()
 
-            // 8. Copy EXIF metadata into output JPEG
+            // 9. Copy EXIF metadata into output JPEG
             var exifPreserved = false
             if (settings.keepExif && sourceExif != null) {
                 exifPreserved = runCatching {
@@ -211,11 +240,216 @@ object NefConverter {
                 outputSize = outputSize,
                 exifSummary = summary,
                 exifPreserved = exifPreserved,
-                beautyLevel = beautyLevel
+                beautyLevel = beautyLevel,
+                slimFace = slimFace,
+                bigEyes = bigEyes,
+                chinReshape = chinReshape
             )
         } finally {
             tempRaw.delete()
             tempJpg.delete()
+        }
+    }
+
+    /**
+     * Detects faces & facial contours via on-device ML Kit and applies smooth
+     * hardware-accelerated Canvas.drawBitmapMesh Liquify warps (slim face, big eyes, V-line chin).
+     */
+    private fun applyFaceReshape(
+        src: Bitmap,
+        slimFace: Int,
+        bigEyes: Int,
+        chinReshape: Int
+    ): Bitmap {
+        val slim = slimFace / 100f
+        val eyesAmt = bigEyes / 100f
+        val chin = chinReshape / 100f
+        if (slim <= 0f && eyesAmt <= 0f && chin <= 0f) return src
+
+        val w = src.width
+        val h = src.height
+
+        // Run ML Kit on a fast downscaled image (max 1024px long edge)
+        val detScale = min(1f, 1024f / max(w, h).toFloat())
+        val detBitmap = if (detScale < 0.99f) {
+            Bitmap.createScaledBitmap(
+                src,
+                max(1, (w * detScale).roundToInt()),
+                max(1, (h * detScale).roundToInt()),
+                true
+            )
+        } else {
+            src
+        }
+
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+            .setMinFaceSize(0.08f)
+            .build()
+        val detector = FaceDetection.getClient(options)
+
+        val faces: List<Face> = try {
+            Tasks.await(detector.process(InputImage.fromBitmap(detBitmap, 0)))
+        } finally {
+            detector.close()
+            if (detBitmap !== src) detBitmap.recycle()
+        }
+
+        if (faces.isEmpty()) return src
+
+        val invScale = 1f / detScale
+        val meshCols = 72
+        val meshRows = 72
+        val verts = FloatArray((meshCols + 1) * (meshRows + 1) * 2)
+
+        var idx = 0
+        for (r in 0..meshRows) {
+            val y = h.toFloat() * r / meshRows
+            for (c in 0..meshCols) {
+                val x = w.toFloat() * c / meshCols
+                verts[idx++] = x
+                verts[idx++] = y
+            }
+        }
+
+        for (face in faces) {
+            val box = face.boundingBox
+            val fx = box.left * invScale
+            val fy = box.top * invScale
+            val fw = box.width() * invScale
+            val fh = box.height() * invScale
+            val centerX = fx + fw * 0.5f
+
+            val faceContour = face.getContour(FaceContour.FACE)?.points
+
+            // 1. Slim Face: pull cheek/jaw contours gently inward toward face center
+            if (slim > 0f) {
+                val shift = fw * 0.085f * slim
+                if (faceContour != null && faceContour.size >= 30) {
+                    // Right cheek/jaw (indices 9, 13) and left cheek/jaw (indices 27, 23)
+                    val rightUpper = faceContour[9]
+                    val rightLower = faceContour[13]
+                    val leftUpper = faceContour[27]
+                    val leftLower = faceContour[23]
+
+                    applyMeshTranslation(verts, rightUpper.x * invScale, rightUpper.y * invScale, rightUpper.x * invScale - shift, rightUpper.y * invScale - shift * 0.15f, fw * 0.34f)
+                    applyMeshTranslation(verts, leftUpper.x * invScale, leftUpper.y * invScale, leftUpper.x * invScale + shift, leftUpper.y * invScale - shift * 0.15f, fw * 0.34f)
+                    applyMeshTranslation(verts, rightLower.x * invScale, rightLower.y * invScale, rightLower.x * invScale - shift * 0.95f, rightLower.y * invScale - shift * 0.2f, fw * 0.30f)
+                    applyMeshTranslation(verts, leftLower.x * invScale, leftLower.y * invScale, leftLower.x * invScale + shift * 0.95f, leftLower.y * invScale - shift * 0.2f, fw * 0.30f)
+                } else {
+                    applyMeshTranslation(verts, fx + fw * 0.10f, fy + fh * 0.62f, fx + fw * 0.10f + shift, fy + fh * 0.60f, fw * 0.34f)
+                    applyMeshTranslation(verts, fx + fw * 0.90f, fy + fh * 0.62f, fx + fw * 0.90f - shift, fy + fh * 0.60f, fw * 0.34f)
+                    applyMeshTranslation(verts, fx + fw * 0.18f, fy + fh * 0.80f, fx + fw * 0.18f + shift * 0.95f, fy + fh * 0.78f, fw * 0.30f)
+                    applyMeshTranslation(verts, fx + fw * 0.82f, fy + fh * 0.80f, fx + fw * 0.82f - shift * 0.95f, fy + fh * 0.78f, fw * 0.30f)
+                }
+            }
+
+            // 2. V-Line Chin: gently taper lower chin & lift chin apex slightly
+            if (chin > 0f) {
+                val chinShift = fw * 0.075f * chin
+                if (faceContour != null && faceContour.size >= 22) {
+                    val rightChin = faceContour[15]
+                    val chinTip = faceContour[18]
+                    val leftChin = faceContour[21]
+                    applyMeshTranslation(verts, rightChin.x * invScale, rightChin.y * invScale, rightChin.x * invScale - chinShift, rightChin.y * invScale - chinShift * 0.3f, fw * 0.28f)
+                    applyMeshTranslation(verts, leftChin.x * invScale, leftChin.y * invScale, leftChin.x * invScale + chinShift, leftChin.y * invScale - chinShift * 0.3f, fw * 0.28f)
+                    applyMeshTranslation(verts, chinTip.x * invScale, chinTip.y * invScale, chinTip.x * invScale, chinTip.y * invScale - fh * 0.045f * chin, fw * 0.24f)
+                } else {
+                    applyMeshTranslation(verts, fx + fw * 0.28f, fy + fh * 0.92f, fx + fw * 0.28f + chinShift, fy + fh * 0.89f, fw * 0.28f)
+                    applyMeshTranslation(verts, fx + fw * 0.72f, fy + fh * 0.92f, fx + fw * 0.72f - chinShift, fy + fh * 0.89f, fw * 0.28f)
+                    applyMeshTranslation(verts, centerX, fy + fh * 0.98f, centerX, fy + fh * 0.98f - fh * 0.045f * chin, fw * 0.24f)
+                }
+            }
+
+            // 3. Big Eyes: smooth radial magnification around left & right eye contours
+            if (eyesAmt > 0f) {
+                val eyeContours = listOfNotNull(
+                    face.getContour(FaceContour.LEFT_EYE)?.points,
+                    face.getContour(FaceContour.RIGHT_EYE)?.points
+                )
+                if (eyeContours.isNotEmpty()) {
+                    for (pts in eyeContours) {
+                        if (pts.isEmpty()) continue
+                        var sumX = 0f
+                        var sumY = 0f
+                        for (pt in pts) {
+                            sumX += pt.x * invScale
+                            sumY += pt.y * invScale
+                        }
+                        val ecx = sumX / pts.size
+                        val ecy = sumY / pts.size
+                        applyMeshMagnify(verts, ecx, ecy, fw * 0.17f, 0.28f * eyesAmt)
+                    }
+                } else {
+                    applyMeshMagnify(verts, fx + fw * 0.30f, fy + fh * 0.38f, fw * 0.16f, 0.26f * eyesAmt)
+                    applyMeshMagnify(verts, fx + fw * 0.70f, fy + fh * 0.38f, fw * 0.16f, 0.26f * eyesAmt)
+                }
+            }
+        }
+
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        canvas.drawBitmapMesh(src, meshCols, meshRows, verts, 0, null, 0, paint)
+        return output
+    }
+
+    /** Forward mesh translation: moves destination vertices near (cx, cy) toward (tx, ty). */
+    private fun applyMeshTranslation(
+        verts: FloatArray,
+        cx: Float,
+        cy: Float,
+        tx: Float,
+        ty: Float,
+        radius: Float
+    ) {
+        if (radius <= 1f) return
+        val rSq = radius * radius
+        val mx = tx - cx
+        val my = ty - cy
+        val mSq = mx * mx + my * my
+        var i = 0
+        while (i < verts.size) {
+            val vx = verts[i]
+            val vy = verts[i + 1]
+            val dx = vx - cx
+            val dy = vy - cy
+            val dSq = dx * dx + dy * dy
+            if (dSq < rSq) {
+                val ratio = (rSq - dSq) / (rSq - dSq + mSq + 1e-4f)
+                val weight = ratio * ratio
+                verts[i] = vx + weight * mx
+                verts[i + 1] = vy + weight * my
+            }
+            i += 2
+        }
+    }
+
+    /** Forward mesh radial magnification: expands destination vertices smoothly outward from (cx, cy). */
+    private fun applyMeshMagnify(
+        verts: FloatArray,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        strength: Float
+    ) {
+        if (radius <= 1f || strength <= 0f) return
+        val rSq = radius * radius
+        var i = 0
+        while (i < verts.size) {
+            val vx = verts[i]
+            val vy = verts[i + 1]
+            val dx = vx - cx
+            val dy = vy - cy
+            val dSq = dx * dx + dy * dy
+            if (dSq < rSq) {
+                val norm = 1f - dSq / rSq
+                val scale = 1f + strength * (norm * norm)
+                verts[i] = cx + dx * scale
+                verts[i + 1] = cy + dy * scale
+            }
+            i += 2
         }
     }
 

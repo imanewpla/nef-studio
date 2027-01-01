@@ -1,20 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("fastapi")
     + collect_submodules("starlette")
-    + ["multipart", "python_multipart", "piexif", "exifread", "rawpy"]
+    + ["multipart", "python_multipart", "piexif", "exifread", "rawpy", "cv2"]
 )
 
-binaries = collect_dynamic_libs("rawpy")
+binaries = collect_dynamic_libs("rawpy") + collect_dynamic_libs("cv2")
+datas = [("static", "static")] + collect_data_files("cv2", includes=["**/haarcascade_*.xml"])
 
 a = Analysis(
     ["launcher.py"],
     pathex=[],
     binaries=binaries,
-    datas=[("static", "static")],
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

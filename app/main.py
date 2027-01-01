@@ -77,6 +77,9 @@ async def convert_endpoint(
     strip_gps: bool = Form(False),
     wb_mode: str = Form("camera"),
     beauty_level: int = Form(0),
+    slim_face: int = Form(0),
+    big_eyes: int = Form(0),
+    chin_reshape: int = Form(0),
 ) -> dict[str, Any]:
     orig_name = file.filename or "photo.NEF"
     ext = Path(orig_name).suffix.lower()
@@ -106,6 +109,9 @@ async def convert_endpoint(
             strip_gps=strip_gps,
             wb_mode=wb_mode,
             beauty_level=beauty_level,
+            slim_face=slim_face,
+            big_eyes=big_eyes,
+            chin_reshape=chin_reshape,
         )
         result = convert_raw_to_jpeg(src_path, dst_path, opts)
     except ValueError as exc:

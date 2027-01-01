@@ -167,3 +167,26 @@ def test_beauty_filter_levels(tmp_path: Path):
     assert strong.std() < mild.std() < skin.astype(np.float32).std()
     assert strong.mean() > skin.astype(np.float32).mean()
 
+
+def test_liquify_warp_primitives():
+    from app.converter import _apply_local_magnify, _apply_local_translation, apply_face_reshape
+
+    # Verify translation warp shifts center smoothly and preserves outer boundary
+    map_x, map_y = np.meshgrid(np.arange(100, dtype=np.float32), np.arange(100, dtype=np.float32))
+    _apply_local_translation(map_x, map_y, 50.0, 50.0, 60.0, 50.0, 25.0)
+    assert map_x[50, 50] < 50.0  # inverse map pulls from left to push image right
+    assert map_x[0, 0] == 0.0    # outside radius untouched
+
+    # Verify radial magnification pulls sample coordinates toward eye center
+    mx2, my2 = np.meshgrid(np.arange(100, dtype=np.float32), np.arange(100, dtype=np.float32))
+    _apply_local_magnify(mx2, my2, 50.0, 50.0, 20.0, 0.25)
+    assert mx2[50, 58] < 58.0    # pulled inward -> magnifies
+    assert mx2[0, 0] == 0.0
+
+    # Non-face image should safely return unchanged with 0 faces detected
+    blank = Image.fromarray(np.full((120, 160, 3), 120, dtype=np.uint8), mode="RGB")
+    out, faces = apply_face_reshape(blank, slim_face=50, big_eyes=40, chin_reshape=40)
+    assert faces == 0
+    assert out.size == blank.size
+
+
