@@ -10,6 +10,7 @@
     keepExif: true,
     stripGps: false,
     wbMode: "camera",
+    beautyLevel: 0,
     isConverting: false,
   };
 
@@ -43,6 +44,9 @@
   const customHeight = document.getElementById("customHeight");
 
   const wbBtns = document.querySelectorAll("#wbModeGroup .seg-btn");
+  const beautyRange = document.getElementById("beautyRange");
+  const beautyValue = document.getElementById("beautyValue");
+  const beautyChips = document.querySelectorAll("[data-beauty]");
   const keepExifToggle = document.getElementById("keepExifToggle");
   const stripGpsToggle = document.getElementById("stripGpsToggle");
   const stripGpsRow = document.getElementById("stripGpsRow");
@@ -204,7 +208,8 @@
         const dims = `${r.output_dimensions.width}×${r.output_dimensions.height}`;
         const sizeStr = `${formatBytes(r.original_size)} → ${formatBytes(r.output_size)}`;
         const exifBadge = r.exif_preserved ? "EXIF 已保留" : "无 EXIF";
-        subRow.innerHTML = `<span>${dims}</span><span>${sizeStr}</span><span>${exifBadge}</span>`;
+        const beautyBadge = r.beauty_level > 0 ? `<span>美颜 ${r.beauty_level}%</span>` : "";
+        subRow.innerHTML = `<span>${dims}</span><span>${sizeStr}</span><span>${exifBadge}</span>${beautyBadge}`;
         meta.appendChild(subRow);
 
         const ex = r.exif || {};
@@ -309,6 +314,7 @@
       fd.append("keep_exif", String(state.keepExif));
       fd.append("strip_gps", String(state.stripGps));
       fd.append("wb_mode", state.wbMode);
+      fd.append("beauty_level", String(state.beautyLevel));
 
       try {
         const res = await fetch("/api/convert", { method: "POST", body: fd });
@@ -393,6 +399,7 @@
       ["拍摄时间", ex.date_taken],
       ["原图尺寸", `${r.original_dimensions.width} × ${r.original_dimensions.height}`],
       ["输出尺寸", `${r.output_dimensions.width} × ${r.output_dimensions.height}`],
+      ["一键美颜", r.beauty_level > 0 ? `${r.beauty_level}%` : "关闭"],
       ["EXIF 写入", r.exif_preserved ? "已保留" : "未写入"],
     ].filter(([, val]) => val !== null && val !== undefined && val !== "");
 
@@ -510,6 +517,30 @@
       state.wbMode = btn.dataset.wb;
       wbBtns.forEach((b) => b.classList.toggle("active", b.dataset.wb === state.wbMode));
     });
+  });
+
+  // Beauty controls
+  function formatBeautyLabel(val) {
+    if (val <= 0) return "关闭";
+    if (val === 30) return "1档 轻度 (30%)";
+    if (val === 60) return "2档 自然 (60%)";
+    if (val === 90) return "3档 精致 (90%)";
+    return `自定义 ${val}%`;
+  }
+
+  function setBeautyLevel(val) {
+    const n = Math.max(0, Math.min(100, Number(val) || 0));
+    state.beautyLevel = n;
+    beautyRange.value = String(n);
+    beautyValue.textContent = formatBeautyLabel(n);
+    beautyChips.forEach((c) => {
+      c.classList.toggle("active", Number(c.dataset.beauty) === n);
+    });
+  }
+
+  beautyRange.addEventListener("input", (e) => setBeautyLevel(e.target.value));
+  beautyChips.forEach((chip) => {
+    chip.addEventListener("click", () => setBeautyLevel(chip.dataset.beauty));
   });
 
   // EXIF toggles

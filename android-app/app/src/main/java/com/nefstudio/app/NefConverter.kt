@@ -14,6 +14,8 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -29,7 +31,8 @@ data class ConvertSettings(
     val quality: Int = 92,
     val resizePreset: ResizePreset = ResizePreset.ORIGINAL,
     val keepExif: Boolean = true,
-    val stripGps: Boolean = false
+    val stripGps: Boolean = false,
+    val beautyLevel: Int = 0
 )
 
 data class ConvertResult(
@@ -41,7 +44,8 @@ data class ConvertResult(
     val originalSize: Long,
     val outputSize: Long,
     val exifSummary: String,
-    val exifPreserved: Boolean
+    val exifPreserved: Boolean,
+    val beautyLevel: Int = 0
 )
 
 object NefConverter {
@@ -141,10 +145,20 @@ object NefConverter {
                 bitmap = resized
             }
 
+            // 6. Apply portrait beauty filter if enabled
+            val beautyLevel = settings.beautyLevel.coerceIn(0, 100)
+            if (beautyLevel > 0) {
+                val beautified = applyBeautyFilter(bitmap, beautyLevel)
+                if (beautified !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = beautified
+                }
+            }
+
             val outW = bitmap.width
             val outH = bitmap.height
 
-            // 6. Compress to JPEG
+            // 7. Compress to JPEG
             FileOutputStream(tempJpg).use { fos ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, settings.quality.coerceIn(50, 100), fos)
             }
@@ -153,7 +167,7 @@ object NefConverter {
             val thumb = createThumbnail(bitmap)
             bitmap.recycle()
 
-            // 7. Copy EXIF metadata into output JPEG
+            // 8. Copy EXIF metadata into output JPEG
             var exifPreserved = false
             if (settings.keepExif && sourceExif != null) {
                 exifPreserved = runCatching {
@@ -196,12 +210,105 @@ object NefConverter {
                 originalSize = originalSize,
                 outputSize = outputSize,
                 exifSummary = summary,
-                exifPreserved = exifPreserved
+                exifPreserved = exifPreserved,
+                beautyLevel = beautyLevel
             )
         } finally {
             tempRaw.delete()
             tempJpg.delete()
         }
+    }
+
+    /**
+     * Memory-safe scanline skin-aware portrait beauty filter:
+     * edge-preserving smoothing + highlight-safe brightening + subtle rosy complexion.
+     */
+    private fun applyBeautyFilter(src: Bitmap, level: Int): Bitmap {
+        val strength = level.coerceIn(0, 100) / 100f
+        if (strength <= 0f) return src
+
+        val w = src.width
+        val h = src.height
+        val mutable = if (src.isMutable && src.config == Bitmap.Config.ARGB_8888) {
+            src
+        } else {
+            src.copy(Bitmap.Config.ARGB_8888, true)
+        }
+
+        // Fast low-pass blur via downscale -> upscale (scales smoothly with image resolution)
+        val downFactor = (8f + 10f * strength).coerceAtLeast(4f)
+        val smallW = max(16, (w / downFactor).roundToInt())
+        val smallH = max(16, (h / downFactor).roundToInt())
+        val small = Bitmap.createScaledBitmap(mutable, smallW, smallH, true)
+        val blurred = Bitmap.createScaledBitmap(small, w, h, true)
+        small.recycle()
+
+        val origRow = IntArray(w)
+        val blurRow = IntArray(w)
+        val edgeDenom = 14f + 18f * strength
+        val baseSmooth = 0.12f + 0.68f * strength
+        val baseLift = 0.04f + 0.16f * strength
+
+        for (row in 0 until h) {
+            mutable.getPixels(origRow, 0, w, 0, row, w, 1)
+            blurred.getPixels(blurRow, 0, w, 0, row, w, 1)
+
+            for (x in 0 until w) {
+                val p = origRow[x]
+                val bp = blurRow[x]
+
+                val r = ((p shr 16) and 0xFF).toFloat()
+                val g = ((p shr 8) and 0xFF).toFloat()
+                val b = (p and 0xFF).toFloat()
+
+                val br = ((bp shr 16) and 0xFF).toFloat()
+                val bg = ((bp shr 8) and 0xFF).toFloat()
+                val bb = (bp and 0xFF).toFloat()
+
+                // Soft skin-tone score in YCbCr
+                val y = 0.299f * r + 0.587f * g + 0.114f * b
+                val cb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
+                val cr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
+
+                val cbD = (cb - 105f) / 18f
+                val crD = (cr - 150f) / 18f
+                val lumaLow = ((y - 35f) / 40f).coerceIn(0f, 1f)
+                val lumaHigh = ((250f - y) / 25f).coerceIn(0f, 1f)
+                val skinMask = (exp(-0.5f * (cbD * cbD + crD * crD)) * lumaLow * lumaHigh * 1.45f)
+                    .coerceIn(0f, 1f)
+
+                // Edge preservation for eyes, lashes, hair
+                val diff = (abs(r - br) + abs(g - bg) + abs(b - bb)) / 3f
+                val edgeRatio = diff / edgeDenom
+                val edgePreserve = exp(-(edgeRatio * edgeRatio))
+
+                val smoothAlpha = baseSmooth * skinMask * edgePreserve
+                var nr = r * (1f - smoothAlpha) + br * smoothAlpha
+                var ng = g * (1f - smoothAlpha) + bg * smoothAlpha
+                var nb = b * (1f - smoothAlpha) + bb * smoothAlpha
+
+                // Highlight-safe gentle brightening
+                val lift = baseLift * (0.25f + 0.75f * skinMask) * 1.85f
+                val rN = nr / 255f
+                val gN = ng / 255f
+                val bN = nb / 255f
+                nr = (rN + lift * rN * (1f - rN)) * 255f
+                ng = (gN + lift * gN * (1f - gN)) * 255f
+                nb = (bN + lift * bN * (1f - bN)) * 255f
+
+                // Subtle healthy rosy complexion on skin
+                val rosy = skinMask * strength
+                nr = (nr + 6.5f * rosy).coerceIn(0f, 255f)
+                ng = (ng + 1.5f * rosy).coerceIn(0f, 255f)
+                nb = (nb + 2.0f * rosy).coerceIn(0f, 255f)
+
+                origRow[x] = (0xFF shl 24) or (nr.toInt() shl 16) or (ng.toInt() shl 8) or nb.toInt()
+            }
+            mutable.setPixels(origRow, 0, w, 0, row, w, 1)
+        }
+
+        blurred.recycle()
+        return mutable
     }
 
     /**

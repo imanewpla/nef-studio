@@ -142,6 +142,21 @@
 
         <div class="panel-section">
           <div class="section-head">
+            <label for="beautyRange" class="section-title">一键美颜</label>
+            <span class="mono-value" id="beautyValue">关闭</span>
+          </div>
+          <div class="preset-row" role="group" aria-label="美颜档位">
+            <button type="button" class="chip active" data-beauty="0">关闭</button>
+            <button type="button" class="chip" data-beauty="30">1档 轻度</button>
+            <button type="button" class="chip" data-beauty="60">2档 自然</button>
+            <button type="button" class="chip" data-beauty="90">3档 精致</button>
+          </div>
+          <input type="range" id="beautyRange" class="range-input" min="0" max="100" step="5" value="0" />
+          <p class="field-hint">智能识别肤色：自然磨皮、提亮红润并保留五官发丝清晰度</p>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
             <span class="section-title">EXIF 拍摄信息</span>
           </div>
           <label class="toggle-row" for="keepExifToggle">

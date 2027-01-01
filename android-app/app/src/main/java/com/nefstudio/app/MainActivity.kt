@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
 
     private val selectedUris = mutableListOf<Uri>()
     private var quality = 92
+    private var beautyLevel = 0
 
     private lateinit var btnPickFiles: MaterialButton
     private lateinit var tvSelectedSummary: TextView
@@ -35,6 +36,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnQ92: MaterialButton
     private lateinit var btnQ82: MaterialButton
     private lateinit var rgResize: RadioGroup
+    private lateinit var tvBeautyValue: TextView
+    private lateinit var seekBeauty: SeekBar
+    private lateinit var btnB0: MaterialButton
+    private lateinit var btnB30: MaterialButton
+    private lateinit var btnB60: MaterialButton
+    private lateinit var btnB90: MaterialButton
     private lateinit var swKeepExif: SwitchMaterial
     private lateinit var swStripGps: SwitchMaterial
     private lateinit var btnConvert: MaterialButton
@@ -74,6 +81,12 @@ class MainActivity : AppCompatActivity() {
         btnQ92 = findViewById(R.id.btnQ92)
         btnQ82 = findViewById(R.id.btnQ82)
         rgResize = findViewById(R.id.rgResize)
+        tvBeautyValue = findViewById(R.id.tvBeautyValue)
+        seekBeauty = findViewById(R.id.seekBeauty)
+        btnB0 = findViewById(R.id.btnB0)
+        btnB30 = findViewById(R.id.btnB30)
+        btnB60 = findViewById(R.id.btnB60)
+        btnB90 = findViewById(R.id.btnB90)
         swKeepExif = findViewById(R.id.swKeepExif)
         swStripGps = findViewById(R.id.swStripGps)
         btnConvert = findViewById(R.id.btnConvert)
@@ -97,6 +110,19 @@ class MainActivity : AppCompatActivity() {
         btnQ92.setOnClickListener { setQuality(92, false) }
         btnQ82.setOnClickListener { setQuality(82, false) }
 
+        seekBeauty.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) setBeautyLevel(progress, fromSeekBar = true)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        btnB0.setOnClickListener { setBeautyLevel(0, false) }
+        btnB30.setOnClickListener { setBeautyLevel(30, false) }
+        btnB60.setOnClickListener { setBeautyLevel(60, false) }
+        btnB90.setOnClickListener { setBeautyLevel(90, false) }
+
         swKeepExif.setOnCheckedChangeListener { _, isChecked ->
             swStripGps.isEnabled = isChecked
             swStripGps.alpha = if (isChecked) 1.0f else 0.45f
@@ -114,6 +140,24 @@ class MainActivity : AppCompatActivity() {
         stylePresetButton(btnQ98, quality == 98)
         stylePresetButton(btnQ92, quality == 92)
         stylePresetButton(btnQ82, quality == 82)
+    }
+
+    private fun setBeautyLevel(value: Int, fromSeekBar: Boolean) {
+        beautyLevel = value.coerceIn(0, 100)
+        tvBeautyValue.text = when (beautyLevel) {
+            0 -> "关闭"
+            30 -> "1档 轻度 (30%)"
+            60 -> "2档 自然 (60%)"
+            90 -> "3档 精致 (90%)"
+            else -> "自定义 ${beautyLevel}%"
+        }
+        if (!fromSeekBar) {
+            seekBeauty.progress = beautyLevel
+        }
+        stylePresetButton(btnB0, beautyLevel == 0)
+        stylePresetButton(btnB30, beautyLevel == 30)
+        stylePresetButton(btnB60, beautyLevel == 60)
+        stylePresetButton(btnB90, beautyLevel == 90)
     }
 
     private fun stylePresetButton(btn: MaterialButton, active: Boolean) {
@@ -151,7 +195,8 @@ class MainActivity : AppCompatActivity() {
             quality = quality,
             resizePreset = preset,
             keepExif = swKeepExif.isChecked,
-            stripGps = swStripGps.isChecked
+            stripGps = swStripGps.isChecked,
+            beautyLevel = beautyLevel
         )
     }
 
@@ -212,7 +257,8 @@ class MainActivity : AppCompatActivity() {
         }
         tvFilename.text = res.outputName
         val exifLabel = if (res.exifPreserved) "EXIF 已保留" else "无 EXIF"
-        tvDimensions.text = "${res.width}×${res.height} · ${formatSize(res.originalSize)} → ${formatSize(res.outputSize)} · $exifLabel"
+        val beautyLabel = if (res.beautyLevel > 0) " · 美颜 ${res.beautyLevel}%" else ""
+        tvDimensions.text = "${res.width}×${res.height} · ${formatSize(res.originalSize)} → ${formatSize(res.outputSize)} · $exifLabel$beautyLabel"
         tvExif.text = res.exifSummary
 
         btnShare.setOnClickListener {

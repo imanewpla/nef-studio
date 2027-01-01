@@ -143,3 +143,27 @@ def test_convert_preserves_exif_resizes_and_zips(tmp_path: Path):
     assert zip_res.status_code == 200
     with zipfile.ZipFile(io.BytesIO(zip_res.content)) as zf:
         assert "DSC_0001.jpg" in zf.namelist()
+
+
+def test_beauty_filter_levels(tmp_path: Path):
+    from app.converter import apply_beauty_filter
+
+    # Synthetic portrait-like warm skin patch with slight noise
+    rng = np.random.default_rng(42)
+    skin = np.zeros((160, 200, 3), dtype=np.uint8)
+    skin[:, :, 0] = np.clip(210 + rng.integers(-12, 13, size=(160, 200)), 0, 255)
+    skin[:, :, 1] = np.clip(165 + rng.integers(-12, 13, size=(160, 200)), 0, 255)
+    skin[:, :, 2] = np.clip(140 + rng.integers(-12, 13, size=(160, 200)), 0, 255)
+    img = Image.fromarray(skin, mode="RGB")
+
+    off_img = apply_beauty_filter(img, 0)
+    assert np.array_equal(np.asarray(off_img), skin)
+
+    mild = np.asarray(apply_beauty_filter(img, 30), dtype=np.float32)
+    strong = np.asarray(apply_beauty_filter(img, 90), dtype=np.float32)
+    assert mild.shape == skin.shape
+    assert strong.shape == skin.shape
+    # Higher beauty level should smooth skin noise more and brighten slightly
+    assert strong.std() < mild.std() < skin.astype(np.float32).std()
+    assert strong.mean() > skin.astype(np.float32).mean()
+

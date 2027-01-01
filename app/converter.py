@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import exifread
+import numpy as np
 import piexif
 import rawpy
-from PIL import Image
+from PIL import Image, ImageFilter
 
 SUPPORTED_EXTENSIONS = {".nef", ".nrw"}
 
@@ -28,6 +29,7 @@ class ConvertOptions:
     keep_exif: bool = True
     strip_gps: bool = False
     wb_mode: str = "camera"  # camera | auto
+    beauty_level: int = 0  # 0 (off) .. 100 (max)
 
 
 def has_exiftool() -> bool:
@@ -321,12 +323,67 @@ def _copy_exif_with_piexif(
         return False
 
 
+def apply_beauty_filter(img: Image.Image, level: int) -> Image.Image:
+    """Apply natural skin-aware portrait retouching (smoothing, brightening, rosy tone, edge clarity)."""
+    strength = max(0, min(100, int(level))) / 100.0
+    if strength <= 0.0:
+        return img
+
+    rgb = np.asarray(img, dtype=np.float32)
+    h, w, _ = rgb.shape
+
+    # 1. Soft skin-tone mask in YCbCr color space (feathered for seamless blending)
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b
+    cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b
+
+    # Smooth Gaussian-like skin membership centered around typical skin Cb/Cr
+    cb_score = np.exp(-0.5 * ((cb - 105.0) / 18.0) ** 2)
+    cr_score = np.exp(-0.5 * ((cr - 150.0) / 18.0) ** 2)
+    luma_score = np.clip((y - 35.0) / 40.0, 0.0, 1.0) * np.clip((250.0 - y) / 25.0, 0.0, 1.0)
+    skin_mask = np.clip(cb_score * cr_score * luma_score * 1.45, 0.0, 1.0)
+
+    # 2. Edge-preserving skin smoothing (radius scales with image resolution)
+    radius = max(2.0, min(14.0, max(w, h) / 420.0 * (0.65 + 0.75 * strength)))
+    blurred = np.asarray(img.filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.float32)
+
+    # Preserve edges (eyes, lashes, eyebrows, hair) by attenuating smoothing where local contrast is high
+    diff = np.mean(np.abs(rgb - blurred), axis=2)
+    edge_preserve = np.exp(-((diff / (14.0 + 18.0 * strength)) ** 2))
+
+    # Blend factor: strongest on smooth skin, subtle elsewhere
+    smooth_alpha = (0.12 + 0.68 * strength) * skin_mask * edge_preserve
+    smooth_alpha = smooth_alpha[:, :, None]
+    out = rgb * (1.0 - smooth_alpha) + blurred * smooth_alpha
+
+    # 3. Gentle skin brightening (soft highlight-safe lift curve)
+    lift = (0.04 + 0.16 * strength) * (0.25 + 0.75 * skin_mask)[:, :, None]
+    norm = np.clip(out / 255.0, 0.0, 1.0)
+    brightened = norm + lift * norm * (1.0 - norm) * 1.85
+    out = np.clip(brightened * 255.0, 0.0, 255.0)
+
+    # 4. Subtle rosy/healthy complexion on skin regions
+    rosy_mask = (skin_mask * strength)[:, :, None]
+    out[:, :, 0] = np.clip(out[:, :, 0] + 6.5 * rosy_mask[:, :, 0], 0.0, 255.0)
+    out[:, :, 1] = np.clip(out[:, :, 1] + 1.5 * rosy_mask[:, :, 0], 0.0, 255.0)
+    out[:, :, 2] = np.clip(out[:, :, 2] + 2.0 * rosy_mask[:, :, 0], 0.0, 255.0)
+
+    # 5. Subtle clarity pop on non-skin edges (eyes, hair) so photo remains crisp
+    detail_mask = (1.0 - skin_mask * edge_preserve)[:, :, None]
+    fine_blur = np.asarray(img.filter(ImageFilter.GaussianBlur(radius=1.2)), dtype=np.float32)
+    high_pass = rgb - fine_blur
+    out = np.clip(out + high_pass * (0.18 * strength) * detail_mask, 0.0, 255.0)
+
+    return Image.fromarray(out.astype(np.uint8), mode="RGB")
+
+
 def convert_raw_to_jpeg(
     src_raw: Path,
     dst_jpg: Path,
     options: ConvertOptions,
 ) -> dict[str, Any]:
-    """Decode a Nikon RAW file (.NEF/.NRW) and save as JPEG with optional resize & EXIF."""
+    """Decode a Nikon RAW file (.NEF/.NRW) and save as JPEG with optional resize, beauty & EXIF."""
     t0 = time.perf_counter()
 
     ext = src_raw.suffix.lower()
@@ -336,6 +393,7 @@ def convert_raw_to_jpeg(
         )
 
     quality = max(1, min(100, int(options.quality)))
+    beauty_level = max(0, min(100, int(options.beauty_level)))
 
     # 1. Extract EXIF summary before processing
     exif_summary = extract_exif_summary(src_raw)
@@ -363,7 +421,11 @@ def convert_raw_to_jpeg(
     if (target_w, target_h) != (orig_w, orig_h):
         img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    # 4. Save JPEG with high-quality subsampling for high quality settings
+    # 4. Apply portrait beauty filter if enabled
+    if beauty_level > 0:
+        img = apply_beauty_filter(img, beauty_level)
+
+    # 5. Save JPEG with high-quality subsampling for high quality settings
     subsampling = 0 if quality >= 90 else 2
     dst_jpg.parent.mkdir(parents=True, exist_ok=True)
     img.save(
@@ -374,7 +436,7 @@ def convert_raw_to_jpeg(
         subsampling=subsampling,
     )
 
-    # 5. Preserve EXIF metadata
+    # 6. Preserve EXIF metadata
     exif_preserved = False
     if options.keep_exif:
         if has_exiftool():
@@ -393,5 +455,6 @@ def convert_raw_to_jpeg(
         "output_dimensions": {"width": target_w, "height": target_h},
         "exif": exif_summary,
         "exif_preserved": exif_preserved,
+        "beauty_level": beauty_level,
         "duration_ms": duration_ms,
     }
