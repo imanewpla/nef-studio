@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -15,7 +16,7 @@ import exifread
 import numpy as np
 import piexif
 import rawpy
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 
 try:
     import mediapipe as mp
@@ -1479,3 +1480,45 @@ def convert_raw_to_jpeg(
         "faces_detected": faces_detected,
         "duration_ms": duration_ms,
     }
+
+
+def extract_fast_raw_preview(src_raw: Path, max_edge: int = 480) -> bytes:
+    """Extract a fast JPEG preview from a Nikon RAW (.NEF/.NRW) file using its embedded thumbnail.
+    Falls back to fast half-size LibRaw decoding if no embedded thumbnail is available.
+    """
+    max_edge = max(120, min(2400, int(max_edge)))
+    img: Image.Image | None = None
+
+    with rawpy.imread(str(src_raw)) as raw:
+        try:
+            thumb = raw.extract_thumb()
+            if thumb.format == rawpy.ThumbFormat.JPEG:
+                img = Image.open(io.BytesIO(thumb.data))
+                img = ImageOps.exif_transpose(img).convert("RGB")
+            elif thumb.format == rawpy.ThumbFormat.BITMAP:
+                img = Image.fromarray(thumb.data).convert("RGB")
+        except Exception:
+            img = None
+
+        if img is None:
+            rgb = raw.postprocess(
+                use_camera_wb=True,
+                half_size=True,
+                output_bps=8,
+                output_color=rawpy.ColorSpace.sRGB,
+            )
+            img = Image.fromarray(rgb, mode="RGB")
+
+    w, h = img.size
+    long_edge = max(w, h)
+    if long_edge > max_edge:
+        scale = max_edge / float(long_edge)
+        img = img.resize(
+            (max(1, round(w * scale)), max(1, round(h * scale))),
+            Image.Resampling.BILINEAR if max_edge <= 640 else Image.Resampling.LANCZOS,
+        )
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=82 if max_edge <= 640 else 88)
+    return buf.getvalue()
+

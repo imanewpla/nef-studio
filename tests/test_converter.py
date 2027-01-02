@@ -327,4 +327,35 @@ def test_portrait_studio_v2_pipeline_and_api(tmp_path: Path):
     assert body["faces_detected"] == 1
 
 
+def test_preview_raw_endpoint(tmp_path: Path):
+    import rawpy
+    from types import SimpleNamespace
+
+    # Create a real JPEG payload as mock embedded thumb
+    buf = io.BytesIO()
+    Image.fromarray(np.full((600, 900, 3), 180, dtype=np.uint8), mode="RGB").save(buf, format="JPEG")
+    thumb_bytes = buf.getvalue()
+
+    mock_raw = MagicMock()
+    mock_raw.extract_thumb.return_value = SimpleNamespace(
+        format=rawpy.ThumbFormat.JPEG, data=thumb_bytes
+    )
+    cm = MagicMock()
+    cm.__enter__.return_value = mock_raw
+    cm.__exit__.return_value = None
+
+    with patch("app.converter.rawpy.imread", return_value=cm):
+        res = client.post(
+            "/api/preview-raw",
+            files={"file": ("DSC_7836.NEF", b"fake-nef-bytes", "application/octet-stream")},
+            data={"max_edge": "360"},
+        )
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "image/jpeg"
+    with Image.open(io.BytesIO(res.content)) as out_im:
+        assert max(out_im.size) == 360
+        assert out_im.size == (360, 240)
+
+
+
 

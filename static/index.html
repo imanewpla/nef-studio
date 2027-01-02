@@ -27,10 +27,11 @@
     </header>
 
     <main class="studio-layout">
-      <!-- Left: Dropzone & Queue -->
+      <!-- Left: Dropzone, Folder Quick Preview & Queue -->
       <section class="workspace-pane" aria-label="文件处理区">
         <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="拖拽或点击选择尼康 RAW 文件">
           <input type="file" id="fileInput" accept=".nef,.nrw,.NEF,.NRW" multiple hidden />
+          <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
           <div class="dropzone-inner">
             <div class="dropzone-icon" aria-hidden="true">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -43,8 +44,42 @@
               <strong>拖拽尼康 RAW 文件到此处，或点击选择</strong>
               <span>支持 .NEF 与 .NRW 格式，可一次批量添加多张照片</span>
             </div>
+            <div class="dropzone-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="pickFolderBtn">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+                快速预览文件夹内图片
+              </button>
+            </div>
           </div>
         </div>
+
+        <!-- Folder Quick Preview Gallery -->
+        <section class="folder-gallery" id="folderGallery" hidden aria-label="文件夹快速预览">
+          <div class="folder-bar">
+            <div class="folder-bar-left">
+              <strong id="folderNameTitle">文件夹预览</strong>
+              <span class="folder-stats" id="folderStats">0 张图片</span>
+            </div>
+            <div class="folder-bar-right">
+              <div class="segmented segmented-sm" id="folderFilterGroup" role="radiogroup" aria-label="筛选文件类型">
+                <button type="button" class="seg-btn active" data-filter="all">全部</button>
+                <button type="button" class="seg-btn" data-filter="raw">仅 RAW</button>
+                <button type="button" class="seg-btn" data-filter="img">仅普通图</button>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="folderSelectAllBtn">全选 RAW</button>
+              <button type="button" class="btn btn-primary btn-sm" id="folderAddSelectedBtn" disabled>加入转换 (0)</button>
+              <button type="button" class="icon-btn" id="closeFolderBtn" title="收起文件夹预览" aria-label="收起文件夹预览">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="folder-grid" id="folderGrid"></div>
+        </section>
 
         <div class="queue-header" id="queueHeader" hidden>
           <div class="queue-stats">
@@ -272,6 +307,35 @@
           <h3>EXIF 拍摄信息</h3>
           <dl class="exif-list" id="modalExifList"></dl>
         </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fast Folder Image Viewer Modal (Prev/Next + Keyboard Arrows) -->
+  <div class="modal-backdrop" id="folderViewerModal" hidden role="dialog" aria-modal="true" aria-labelledby="folderViewerTitle">
+    <div class="modal-sheet viewer-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="folderViewerTitle">快速看图</h2>
+          <p class="modal-subtitle" id="folderViewerSubtitle"></p>
+        </div>
+        <div class="modal-header-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="folderViewerToggleBtn" hidden>勾选加入转换</button>
+          <button type="button" class="icon-btn" id="closeFolderViewerBtn" aria-label="关闭大图预览">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="viewer-body">
+        <button type="button" class="viewer-nav prev" id="folderPrevBtn" aria-label="上一张">‹</button>
+        <div class="viewer-stage">
+          <img id="folderViewerImg" alt="文件夹快速预览大图" />
+          <span class="viewer-loading" id="folderViewerLoading" hidden>正在提取高清内嵌预览…</span>
+        </div>
+        <button type="button" class="viewer-nav next" id="folderNextBtn" aria-label="下一张">›</button>
       </div>
     </div>
   </div>

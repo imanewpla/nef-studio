@@ -724,10 +724,421 @@
   previewModal.addEventListener("click", (e) => {
     if (e.target === previewModal) closeModal();
   });
+
+  // =========================================================================
+  // Folder Quick Preview Gallery & Fast Keyboard Lightbox
+  // =========================================================================
+  const folderInput = document.getElementById("folderInput");
+  const pickFolderBtn = document.getElementById("pickFolderBtn");
+  const folderGallery = document.getElementById("folderGallery");
+  const folderNameTitle = document.getElementById("folderNameTitle");
+  const folderStats = document.getElementById("folderStats");
+  const folderFilterBtns = document.querySelectorAll("#folderFilterGroup .seg-btn");
+  const folderSelectAllBtn = document.getElementById("folderSelectAllBtn");
+  const folderAddSelectedBtn = document.getElementById("folderAddSelectedBtn");
+  const closeFolderBtn = document.getElementById("closeFolderBtn");
+  const folderGrid = document.getElementById("folderGrid");
+
+  const folderViewerModal = document.getElementById("folderViewerModal");
+  const folderViewerTitle = document.getElementById("folderViewerTitle");
+  const folderViewerSubtitle = document.getElementById("folderViewerSubtitle");
+  const folderViewerImg = document.getElementById("folderViewerImg");
+  const folderViewerLoading = document.getElementById("folderViewerLoading");
+  const folderViewerToggleBtn = document.getElementById("folderViewerToggleBtn");
+  const closeFolderViewerBtn = document.getElementById("closeFolderViewerBtn");
+  const folderPrevBtn = document.getElementById("folderPrevBtn");
+  const folderNextBtn = document.getElementById("folderNextBtn");
+
+  const RAW_EXTS = [".nef", ".nrw"];
+  const STD_IMG_EXTS = [".jpg", ".jpeg", ".png", ".webp"];
+
+  const folderState = {
+    folderName: "",
+    items: [], // { uid, file, ext, isRaw, selected, thumbUrl, fullUrl, loadingThumb, failedThumb }
+    filter: "all", // all | raw | img
+    viewerIndex: -1,
+    viewerToken: 0,
+  };
+
+  let thumbObserver = null;
+  let activeThumbFetches = 0;
+  const thumbQueue = [];
+
+  function revokeFolderUrls() {
+    folderState.items.forEach((item) => {
+      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+      if (item.fullUrl && item.fullUrl !== item.thumbUrl) URL.revokeObjectURL(item.fullUrl);
+    });
+    thumbQueue.length = 0;
+    if (thumbObserver) {
+      thumbObserver.disconnect();
+      thumbObserver = null;
+    }
+  }
+
+  function getFilteredFolderItems() {
+    if (folderState.filter === "raw") return folderState.items.filter((i) => i.isRaw);
+    if (folderState.filter === "img") return folderState.items.filter((i) => !i.isRaw);
+    return folderState.items;
+  }
+
+  function pumpThumbQueue() {
+    while (activeThumbFetches < 3 && thumbQueue.length > 0) {
+      const { item, imgEl, placeholderEl } = thumbQueue.shift();
+      if (item.thumbUrl || item.failedThumb) continue;
+      activeThumbFetches += 1;
+      item.loadingThumb = true;
+
+      const fd = new FormData();
+      fd.append("file", item.file);
+      fd.append("max_edge", "420");
+
+      fetch("/api/preview-raw", { method: "POST", body: fd })
+        .then((res) => {
+          if (!res.ok) throw new Error("preview failed");
+          return res.blob();
+        })
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          item.thumbUrl = url;
+          if (imgEl && imgEl.isConnected) {
+            imgEl.src = url;
+            imgEl.hidden = false;
+            if (placeholderEl) placeholderEl.hidden = true;
+          }
+        })
+        .catch(() => {
+          item.failedThumb = true;
+          if (placeholderEl && placeholderEl.isConnected) {
+            placeholderEl.textContent = "无法预览";
+          }
+        })
+        .finally(() => {
+          item.loadingThumb = false;
+          activeThumbFetches -= 1;
+          pumpThumbQueue();
+        });
+    }
+  }
+
+  function updateFolderHeaderStats() {
+    const total = folderState.items.length;
+    const rawItems = folderState.items.filter((i) => i.isRaw);
+    const selectedRaw = rawItems.filter((i) => i.selected);
+    folderNameTitle.textContent = folderState.folderName || "文件夹预览";
+    folderStats.textContent = `共 ${total} 张 · RAW ${rawItems.length} 张`;
+    folderAddSelectedBtn.textContent = `加入转换 (${selectedRaw.length})`;
+    folderAddSelectedBtn.disabled = selectedRaw.length === 0;
+    folderSelectAllBtn.disabled = rawItems.length === 0;
+    folderSelectAllBtn.textContent =
+      rawItems.length > 0 && selectedRaw.length === rawItems.length ? "取消全选" : "全选 RAW";
+  }
+
+  function renderFolderGrid() {
+    if (thumbObserver) {
+      thumbObserver.disconnect();
+      thumbObserver = null;
+    }
+    thumbQueue.length = 0;
+    folderGrid.innerHTML = "";
+    updateFolderHeaderStats();
+
+    const visible = getFilteredFolderItems();
+    if (visible.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-hint";
+      empty.style.gridColumn = "1 / -1";
+      empty.textContent = "当前筛选条件下没有图片。";
+      folderGrid.appendChild(empty);
+      return;
+    }
+
+    thumbObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((ent) => {
+          if (!ent.isIntersecting) return;
+          const tile = ent.target;
+          thumbObserver.unobserve(tile);
+          const item = tile._folderItem;
+          if (!item || item.thumbUrl || item.loadingThumb || item.failedThumb) return;
+          if (!item.isRaw) {
+            item.thumbUrl = URL.createObjectURL(item.file);
+            item.fullUrl = item.thumbUrl;
+            tile._imgEl.src = item.thumbUrl;
+            tile._imgEl.hidden = false;
+            tile._placeholderEl.hidden = true;
+          } else {
+            thumbQueue.push({ item, imgEl: tile._imgEl, placeholderEl: tile._placeholderEl });
+            pumpThumbQueue();
+          }
+        });
+      },
+      { root: folderGrid, rootMargin: "220px" }
+    );
+
+    visible.forEach((item, visibleIdx) => {
+      const tile = document.createElement("div");
+      tile.className = "folder-tile" + (item.selected ? " selected" : "");
+      tile.dataset.uid = item.uid;
+
+      const wrap = document.createElement("div");
+      wrap.className = "folder-thumb-wrap";
+
+      const img = document.createElement("img");
+      img.alt = item.file.name;
+      img.loading = "lazy";
+
+      const placeholder = document.createElement("span");
+      placeholder.className = "folder-thumb-placeholder";
+      placeholder.textContent = item.isRaw ? "加载缩略图…" : "加载中…";
+
+      if (item.thumbUrl) {
+        img.src = item.thumbUrl;
+        placeholder.hidden = true;
+      } else {
+        img.hidden = true;
+      }
+
+      const badge = document.createElement("span");
+      badge.className = "folder-badge" + (item.isRaw ? " raw" : "");
+      badge.textContent = item.ext.replace(".", "").toUpperCase();
+
+      wrap.append(img, placeholder, badge);
+
+      if (item.isRaw) {
+        const checkBtn = document.createElement("button");
+        checkBtn.type = "button";
+        checkBtn.className = "folder-check";
+        checkBtn.title = "勾选加入转换队列";
+        checkBtn.textContent = item.selected ? "✓" : "";
+        checkBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          item.selected = !item.selected;
+          tile.classList.toggle("selected", item.selected);
+          checkBtn.textContent = item.selected ? "✓" : "";
+          updateFolderHeaderStats();
+        });
+        wrap.appendChild(checkBtn);
+      }
+
+      const cap = document.createElement("div");
+      cap.className = "folder-tile-caption";
+      cap.textContent = item.file.name;
+      cap.title = item.file.name;
+
+      tile.append(wrap, cap);
+      tile.addEventListener("click", () => openFolderViewer(visibleIdx));
+
+      tile._folderItem = item;
+      tile._imgEl = img;
+      tile._placeholderEl = placeholder;
+      folderGrid.appendChild(tile);
+
+      if (!item.thumbUrl && !item.failedThumb) {
+        thumbObserver.observe(tile);
+      }
+    });
+  }
+
+  function loadFolderFiles(fileList) {
+    const allFiles = Array.from(fileList || []);
+    const matched = allFiles.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return RAW_EXTS.some((e) => lower.endsWith(e)) || STD_IMG_EXTS.some((e) => lower.endsWith(e));
+    });
+
+    if (matched.length === 0) {
+      showToast("该文件夹中未找到图片（支持 .NEF / .NRW / .JPG / .PNG / .WEBP）");
+      return;
+    }
+
+    matched.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+
+    revokeFolderUrls();
+    const relPath = matched[0].webkitRelativePath || "";
+    folderState.folderName = relPath.includes("/") ? relPath.split("/")[0] : "已选文件夹";
+    folderState.filter = "all";
+    folderFilterBtns.forEach((b) => b.classList.toggle("active", b.dataset.filter === "all"));
+    folderState.items = matched.map((file) => {
+      const dotIdx = file.name.lastIndexOf(".");
+      const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+      const isRaw = RAW_EXTS.includes(ext);
+      return {
+        uid: makeUid(),
+        file,
+        ext,
+        isRaw,
+        selected: false,
+        thumbUrl: null,
+        fullUrl: null,
+        loadingThumb: false,
+        failedThumb: false,
+      };
+    });
+
+    folderGallery.hidden = false;
+    renderFolderGrid();
+    showToast(`已载入文件夹「${folderState.folderName}」共 ${matched.length} 张图片`);
+  }
+
+  function openFolderViewer(visibleIdx) {
+    const visible = getFilteredFolderItems();
+    if (visibleIdx < 0 || visibleIdx >= visible.length) return;
+    folderState.viewerIndex = visibleIdx;
+    const item = visible[visibleIdx];
+    const token = ++folderState.viewerToken;
+
+    folderViewerTitle.textContent = item.file.name;
+    folderViewerSubtitle.textContent = `第 ${visibleIdx + 1} / ${visible.length} 张 · ${formatBytes(item.file.size)} · ${item.ext.replace(".", "").toUpperCase()} · 方向键 ← / → 快速切图`;
+    folderPrevBtn.disabled = visibleIdx <= 0;
+    folderNextBtn.disabled = visibleIdx >= visible.length - 1;
+
+    if (item.isRaw) {
+      folderViewerToggleBtn.hidden = false;
+      folderViewerToggleBtn.textContent = item.selected ? "✓ 已勾选加入转换" : "勾选加入转换";
+      folderViewerToggleBtn.classList.toggle("btn-primary", item.selected);
+      folderViewerToggleBtn.classList.toggle("btn-secondary", !item.selected);
+    } else {
+      folderViewerToggleBtn.hidden = true;
+    }
+
+    folderViewerModal.hidden = false;
+
+    if (!item.isRaw) {
+      if (!item.fullUrl) {
+        item.fullUrl = item.thumbUrl || URL.createObjectURL(item.file);
+        item.thumbUrl = item.fullUrl;
+      }
+      folderViewerImg.src = item.fullUrl;
+      folderViewerLoading.hidden = true;
+      return;
+    }
+
+    // RAW file: show thumb immediately if ready, then upgrade to crisp 1600px embedded JPEG
+    if (item.fullUrl) {
+      folderViewerImg.src = item.fullUrl;
+      folderViewerLoading.hidden = true;
+      return;
+    }
+
+    folderViewerImg.src = item.thumbUrl || "";
+    folderViewerLoading.hidden = false;
+
+    const fd = new FormData();
+    fd.append("file", item.file);
+    fd.append("max_edge", "1600");
+    fetch("/api/preview-raw", { method: "POST", body: fd })
+      .then((res) => {
+        if (!res.ok) throw new Error("full preview failed");
+        return res.blob();
+      })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        item.fullUrl = url;
+        if (folderState.viewerToken === token && !folderViewerModal.hidden) {
+          folderViewerImg.src = url;
+        }
+      })
+      .catch(() => {
+        if (folderState.viewerToken === token) {
+          showToast("无法提取该 RAW 的高清预览");
+        }
+      })
+      .finally(() => {
+        if (folderState.viewerToken === token) {
+          folderViewerLoading.hidden = true;
+        }
+      });
+  }
+
+  function closeFolderViewer() {
+    folderViewerModal.hidden = true;
+    folderViewerImg.src = "";
+    folderState.viewerIndex = -1;
+  }
+
+  pickFolderBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    folderInput.click();
+  });
+
+  folderInput.addEventListener("change", (e) => {
+    if (e.target.files && e.target.files.length > 0) {
+      loadFolderFiles(e.target.files);
+      folderInput.value = "";
+    }
+  });
+
+  folderFilterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      folderState.filter = btn.dataset.filter || "all";
+      folderFilterBtns.forEach((b) => b.classList.toggle("active", b.dataset.filter === folderState.filter));
+      renderFolderGrid();
+    });
+  });
+
+  folderSelectAllBtn.addEventListener("click", () => {
+    const rawItems = folderState.items.filter((i) => i.isRaw);
+    const allSelected = rawItems.length > 0 && rawItems.every((i) => i.selected);
+    rawItems.forEach((i) => {
+      i.selected = !allSelected;
+    });
+    renderFolderGrid();
+  });
+
+  folderAddSelectedBtn.addEventListener("click", () => {
+    const chosen = folderState.items.filter((i) => i.isRaw && i.selected).map((i) => i.file);
+    if (chosen.length === 0) return;
+    addFiles(chosen);
+    showToast(`已将选中的 ${chosen.length} 张 RAW 加入转换队列`);
+  });
+
+  closeFolderBtn.addEventListener("click", () => {
+    folderGallery.hidden = true;
+    revokeFolderUrls();
+    folderState.items = [];
+    folderGrid.innerHTML = "";
+  });
+
+  folderViewerToggleBtn.addEventListener("click", () => {
+    const visible = getFilteredFolderItems();
+    const item = visible[folderState.viewerIndex];
+    if (!item || !item.isRaw) return;
+    item.selected = !item.selected;
+    folderViewerToggleBtn.textContent = item.selected ? "✓ 已勾选加入转换" : "勾选加入转换";
+    folderViewerToggleBtn.classList.toggle("btn-primary", item.selected);
+    folderViewerToggleBtn.classList.toggle("btn-secondary", !item.selected);
+    const tile = folderGrid.querySelector(`.folder-tile[data-uid="${item.uid}"]`);
+    if (tile) {
+      tile.classList.toggle("selected", item.selected);
+      const chk = tile.querySelector(".folder-check");
+      if (chk) chk.textContent = item.selected ? "✓" : "";
+    }
+    updateFolderHeaderStats();
+  });
+
+  folderPrevBtn.addEventListener("click", () => openFolderViewer(folderState.viewerIndex - 1));
+  folderNextBtn.addEventListener("click", () => openFolderViewer(folderState.viewerIndex + 1));
+  closeFolderViewerBtn.addEventListener("click", closeFolderViewer);
+  folderViewerModal.addEventListener("click", (e) => {
+    if (e.target === folderViewerModal) closeFolderViewer();
+  });
+
   document.addEventListener("keydown", (e) => {
+    if (!folderViewerModal.hidden) {
+      if (e.key === "Escape") closeFolderViewer();
+      else if (e.key === "ArrowLeft") openFolderViewer(folderState.viewerIndex - 1);
+      else if (e.key === "ArrowRight") openFolderViewer(folderState.viewerIndex + 1);
+      else if (e.key === " ") {
+        e.preventDefault();
+        folderViewerToggleBtn.click();
+      }
+      return;
+    }
     if (e.key === "Escape" && !previewModal.hidden) closeModal();
   });
 
   checkHealth();
   renderQueue();
 })();
+

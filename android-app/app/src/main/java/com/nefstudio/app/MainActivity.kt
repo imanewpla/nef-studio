@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     private var slimNose = 0
 
     private lateinit var btnPickFiles: MaterialButton
+    private lateinit var btnPreviewFolder: MaterialButton
     private lateinit var tvSelectedSummary: TextView
     private lateinit var tvQualityValue: TextView
     private lateinit var seekQuality: SeekBar
@@ -97,11 +98,56 @@ class MainActivity : AppCompatActivity() {
         updateSelectionUi()
     }
 
+    private val folderPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            tvStatus.text = "正在扫描文件夹内图片…"
+            val scanResult = withContext(Dispatchers.IO) {
+                runCatching { NefConverter.listFolderImages(this@MainActivity, treeUri) }
+            }
+            scanResult.onSuccess { (folderName, items) ->
+                tvStatus.text = "转换结果将保存在 相册 / Pictures / NEF Studio"
+                if (items.isEmpty()) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "该文件夹中没有可预览的图片（支持 .NEF / .NRW / .JPG / .PNG / .WEBP）",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@onSuccess
+                }
+                FolderPreviewDialog(
+                    context = this@MainActivity,
+                    folderName = folderName,
+                    allItems = items
+                ) { chosenRawUris ->
+                    selectedUris.clear()
+                    selectedUris.addAll(chosenRawUris)
+                    updateSelectionUi()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "已导入 ${chosenRawUris.size} 张 RAW 到转换列表",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }.show()
+            }.onFailure { err ->
+                tvStatus.text = "转换结果将保存在 相册 / Pictures / NEF Studio"
+                Toast.makeText(
+                    this@MainActivity,
+                    "无法读取文件夹：${err.message}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         btnPickFiles = findViewById(R.id.btnPickFiles)
+        btnPreviewFolder = findViewById(R.id.btnPreviewFolder)
         tvSelectedSummary = findViewById(R.id.tvSelectedSummary)
         tvQualityValue = findViewById(R.id.tvQualityValue)
         seekQuality = findViewById(R.id.seekQuality)
@@ -146,6 +192,10 @@ class MainActivity : AppCompatActivity() {
 
         btnPickFiles.setOnClickListener {
             filePickerLauncher.launch(arrayOf("*/*"))
+        }
+
+        btnPreviewFolder.setOnClickListener {
+            folderPickerLauncher.launch(null)
         }
 
         seekQuality.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {

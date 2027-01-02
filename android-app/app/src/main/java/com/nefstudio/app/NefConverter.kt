@@ -13,6 +13,7 @@ import android.graphics.PointF
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
@@ -79,6 +80,15 @@ data class ConvertResult(
     val chinReshape: Int = 0,
     val slimNose: Int = 0,
     val facesDetected: Int = 0
+)
+
+data class FolderImageItem(
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val isRaw: Boolean,
+    val ext: String,
+    var selected: Boolean = false
 )
 
 private data class NeckZone(
@@ -2031,4 +2041,185 @@ object NefConverter {
         }
         return if (parts.isEmpty()) "EXIF 已保留" else parts.joinToString(" · ")
     }
+
+    // --- Fast Folder Image Listing & Thumbnail / Preview Loader ---
+
+    private val RAW_EXTENSIONS = setOf("nef", "nrw")
+    private val STD_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+
+    /** Lists all RAW (.NEF/.NRW) and standard image files inside a SAF document tree folder. */
+    fun listFolderImages(context: Context, treeUri: Uri): Pair<String, List<FolderImageItem>> {
+        val resolver = context.contentResolver
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val folderName = treeDocId.substringAfterLast(':').substringAfterLast('/').ifBlank { "已选文件夹" }
+
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+
+        val items = ArrayList<FolderImageItem>()
+        resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+            while (cursor.moveToNext()) {
+                val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+
+                val ext = name.substringAfterLast('.', "").lowercase()
+                val isRaw = ext in RAW_EXTENSIONS
+                if (!isRaw && ext !in STD_IMAGE_EXTENSIONS) continue
+
+                val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                items.add(
+                    FolderImageItem(
+                        uri = docUri,
+                        name = name,
+                        size = size,
+                        isRaw = isRaw,
+                        ext = ext.uppercase()
+                    )
+                )
+            }
+        }
+        items.sortBy { it.name.lowercase() }
+        return Pair(folderName, items)
+    }
+
+    /**
+     * Loads a fast, memory-safe preview bitmap for folder grid thumbnails (maxEdge ~ 360)
+     * or full-screen viewer (maxEdge ~ 1440) without running heavy RAW demosaicing.
+     */
+    fun loadFastPreviewBitmap(
+        context: Context,
+        uri: Uri,
+        isRaw: Boolean,
+        maxEdge: Int
+    ): Bitmap? {
+        return if (!isRaw) {
+            decodeStandardImagePreview(context, uri, maxEdge)
+        } else {
+            decodeRawFastPreview(context, uri, maxEdge)
+        }
+    }
+
+    private fun computeSampleSize(w: Int, h: Int, maxEdge: Int): Int {
+        var sample = 1
+        var curMax = max(w, h)
+        while (curMax / 2 >= maxEdge) {
+            curMax /= 2
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun decodeStandardImagePreview(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        val rotated = applyOrientation(bmp, orientation)
+        if (rotated !== bmp) bmp.recycle()
+        return rotated
+    }
+
+    private fun decodeRawFastPreview(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
+        val resolver = context.contentResolver
+
+        // Ultra-fast path for grid thumbnails: read embedded EXIF thumbnail (~5ms, reads header only!)
+        if (maxEdge <= 480) {
+            val exifThumb = runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    val exif = ExifInterface(stream)
+                    val orient = exif.getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                    exif.thumbnailBitmap?.let { tb ->
+                        val rot = applyOrientation(tb, orient)
+                        if (rot !== tb) tb.recycle()
+                        rot
+                    }
+                }
+            }.getOrNull()
+            if (exifThumb != null && max(exifThumb.width, exifThumb.height) >= 120) {
+                return exifThumb
+            }
+            exifThumb?.recycle()
+        }
+
+        // High-res embedded JPEG preview path (or fallback if EXIF thumbnail absent)
+        val tmpRaw = File(context.cacheDir, "prev_${System.nanoTime()}.nef")
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmpRaw).use { output -> input.copyTo(output) }
+            } ?: return null
+
+            val orientation = runCatching {
+                ExifInterface(tmpRaw.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+            val embedded = runCatching { extractLargestEmbeddedJpeg(tmpRaw) }.getOrNull()
+            val rawBmp = if (embedded != null) {
+                val bOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(embedded, 0, embedded.size, bOpts)
+                val dOpts = BitmapFactory.Options().apply {
+                    inSampleSize = if (bOpts.outWidth > 0 && bOpts.outHeight > 0) {
+                        computeSampleSize(bOpts.outWidth, bOpts.outHeight, maxEdge)
+                    } else {
+                        2
+                    }
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeByteArray(embedded, 0, embedded.size, dOpts)
+            } else {
+                val bOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(tmpRaw.absolutePath, bOpts)
+                val dOpts = BitmapFactory.Options().apply {
+                    inSampleSize = if (bOpts.outWidth > 0 && bOpts.outHeight > 0) {
+                        computeSampleSize(bOpts.outWidth, bOpts.outHeight, maxEdge)
+                    } else {
+                        4
+                    }
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeFile(tmpRaw.absolutePath, dOpts)
+            } ?: return null
+
+            val rotated = applyOrientation(rawBmp, orientation)
+            if (rotated !== rawBmp) rawBmp.recycle()
+            return rotated
+        } finally {
+            tmpRaw.delete()
+        }
+    }
 }
+

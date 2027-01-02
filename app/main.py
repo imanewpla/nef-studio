@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -20,6 +20,7 @@ from app.converter import (
     SUPPORTED_EXTENSIONS,
     ConvertOptions,
     convert_raw_to_jpeg,
+    extract_fast_raw_preview,
     has_exiftool,
 )
 
@@ -146,6 +147,30 @@ async def convert_endpoint(
         "download_url": f"/api/download/{item_id}",
         **result,
     }
+
+
+@app.post("/api/preview-raw")
+async def preview_raw_endpoint(
+    file: UploadFile = File(...),
+    max_edge: int = Form(480),
+) -> Response:
+    orig_name = file.filename or "photo.NEF"
+    ext = Path(orig_name).suffix.lower()
+    if ext not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"仅支持预览 .NEF / .NRW 文件，当前为 {orig_name}")
+
+    tmp_path = WORK_DIR / f"thumb_{uuid.uuid4().hex[:12]}{ext}"
+    try:
+        with tmp_path.open("wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        jpeg_bytes = extract_fast_raw_preview(tmp_path, max_edge=max_edge)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"快速预览失败：{exc}") from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+        await file.close()
+
+    return Response(content=jpeg_bytes, media_type="image/jpeg")
 
 
 @app.get("/api/preview/{item_id}")
