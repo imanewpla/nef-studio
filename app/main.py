@@ -37,7 +37,7 @@ atexit.register(lambda: shutil.rmtree(WORK_DIR, ignore_errors=True))
 ITEMS: dict[str, dict[str, Any]] = {}
 MAX_STORED_ITEMS = 80
 
-app = FastAPI(title="NEF Studio — 尼康 RAW 转 JPEG 超级美颜工作室", version="2.0.0")
+app = FastAPI(title="NEF Studio — 全品牌相机 RAW 转 JPEG 超级美颜工作室", version="2.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -90,7 +90,7 @@ async def convert_endpoint(
     if ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"仅支持尼康 RAW 格式（.NEF / .NRW），当前文件为 {orig_name}",
+            detail=f"不支持的 RAW 格式（支持 NEF/CR2/CR3/ARW/RAF/ORF/RW2/DNG/PEF 等），当前文件为 {orig_name}",
         )
 
     item_id = uuid.uuid4().hex[:12]
@@ -157,7 +157,7 @@ async def preview_raw_endpoint(
     orig_name = file.filename or "photo.NEF"
     ext = Path(orig_name).suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail=f"仅支持预览 .NEF / .NRW 文件，当前为 {orig_name}")
+        raise HTTPException(status_code=400, detail=f"不支持的 RAW 预览格式，当前为 {orig_name}")
 
     tmp_path = WORK_DIR / f"thumb_{uuid.uuid4().hex[:12]}{ext}"
     try:

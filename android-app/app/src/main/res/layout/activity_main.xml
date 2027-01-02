@@ -43,7 +43,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="尼康 RAW (.NEF / .NRW) 转 JPEG · 超级美颜 2.0"
+                    android:text="全品牌相机 RAW 转 JPEG · 超级美颜 2.0"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -61,7 +61,7 @@
                 android:id="@+id/btnPickFiles"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
-                android:text="选择尼康 RAW 文件（支持多选）"
+                android:text="选择相机 RAW 文件（支持多选）"
                 android:textColor="@color/accent_ink"
                 android:textStyle="bold"
                 app:backgroundTint="@color/accent"
@@ -84,7 +84,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="尚未选择文件（支持 .NEF / .NRW）"
+                android:text="尚未选择文件（支持 NEF / CR2 / CR3 / ARW / RAF / DNG 等）"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
         </LinearLayout>

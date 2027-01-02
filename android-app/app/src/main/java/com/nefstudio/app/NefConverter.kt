@@ -201,9 +201,10 @@ object NefConverter {
     fun convertUri(context: Context, sourceUri: Uri, settings: ConvertSettings): ConvertResult {
         val displayName = queryDisplayName(context, sourceUri)
         val stem = displayName.substringBeforeLast('.', displayName)
+        val rawExt = displayName.substringAfterLast('.', "nef").lowercase().ifBlank { "nef" }
         val outputName = "$stem.jpg"
 
-        val tempRaw = File(context.cacheDir, "raw_${System.nanoTime()}.nef")
+        val tempRaw = File(context.cacheDir, "raw_${System.nanoTime()}.$rawExt")
         val tempJpg = File(context.cacheDir, "out_${System.nanoTime()}.jpg")
 
         try {
@@ -216,16 +217,16 @@ object NefConverter {
 
             val originalSize = tempRaw.length()
 
-            // 2. Read EXIF from source NEF/NRW
+            // 2. Read EXIF from source RAW
             val sourceExif = runCatching { ExifInterface(tempRaw.absolutePath) }.getOrNull()
             val orientation = sourceExif?.getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL
             ) ?: ExifInterface.ORIENTATION_NORMAL
 
-            // 3. Decode NEF/NRW using Android RAW decoder + embedded full-res JPEG fallback
+            // 3. Decode camera RAW using Android RAW codec + embedded full-res JPEG fallback
             var bitmap = decodeNikonRaw(tempRaw)
-                ?: throw IllegalArgumentException("无法解析该文件，请确认是有效的尼康 .NEF / .NRW 文件")
+                ?: throw IllegalArgumentException("无法解析该文件，请确认是有效的相机 RAW 文件（支持 NEF/CR2/CR3/ARW/RAF/ORF/RW2/DNG 等）")
 
             // 4. Apply EXIF orientation so pixels are upright
             val rotated = applyOrientation(bitmap, orientation)
@@ -2044,8 +2045,25 @@ object NefConverter {
 
     // --- Fast Folder Image Listing & Thumbnail / Preview Loader ---
 
-    private val RAW_EXTENSIONS = setOf("nef", "nrw")
+    val RAW_EXTENSIONS = setOf(
+        "nef", "nrw",          // Nikon 尼康
+        "cr2", "cr3", "crw",   // Canon 佳能
+        "arw", "sr2", "srf",   // Sony 索尼
+        "raf",                 // Fujifilm 富士
+        "orf",                 // Olympus / OM System 奥林巴斯
+        "rw2",                 // Panasonic / Lumix 松下
+        "dng",                 // Leica / 通用 DNG / 手机 ProRAW
+        "pef",                 // Pentax 宾得
+        "rwl",                 // Leica 徕卡
+        "srw",                 // Samsung 三星
+        "3fr", "iiq"           // Hasselblad 哈苏 / Phase One
+    )
     private val STD_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+
+    fun isSupportedRawFilename(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in RAW_EXTENSIONS
+    }
 
     /** Lists all RAW (.NEF/.NRW) and standard image files inside a SAF document tree folder. */
     fun listFolderImages(context: Context, treeUri: Uri): Pair<String, List<FolderImageItem>> {

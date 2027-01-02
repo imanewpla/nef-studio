@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NEF Studio — 尼康 RAW 转 JPEG 工具</title>
-  <meta name="description" content="本地高精度尼康 RAW（.NEF / .NRW）转 JPEG 网页工具，支持完整保留 EXIF 拍摄信息、自定义 JPEG 画质与分辨率缩放。" />
+  <title>NEF Studio — 全品牌相机 RAW 转 JPEG 超级美颜工作室</title>
+  <meta name="description" content="本地高精度全品牌相机 RAW（尼康 NEF/NRW、佳能 CR2/CR3、索尼 ARW、富士 RAF、奥林巴斯 ORF、松下 RW2、宾得 PEF、徕卡/通用 DNG）转 JPEG 工具，支持超级美颜 2.0、完整保留 EXIF 与文件夹快速预览。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23101113'/%3E%3Crect x='11' y='6' width='10' height='20' rx='2.5' fill='%23f5c400'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -18,7 +18,7 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <div class="brand-text">
           <h1>NEF Studio</h1>
-          <p>尼康 RAW (.NEF / .NRW) 转 JPEG · 超级美颜 2.0</p>
+          <p>全品牌相机 RAW 转 JPEG · 超级美颜 2.0</p>
         </div>
       </div>
       <div class="topbar-meta">
@@ -29,8 +29,8 @@
     <main class="studio-layout">
       <!-- Left: Dropzone, Folder Quick Preview & Queue -->
       <section class="workspace-pane" aria-label="文件处理区">
-        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="拖拽或点击选择尼康 RAW 文件">
-          <input type="file" id="fileInput" accept=".nef,.nrw,.NEF,.NRW" multiple hidden />
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="拖拽或点击选择相机 RAW 文件">
+          <input type="file" id="fileInput" accept=".nef,.nrw,.cr2,.cr3,.crw,.arw,.sr2,.srf,.raf,.orf,.rw2,.dng,.pef,.rwl,.srw,.3fr,.iiq,.NEF,.NRW,.CR2,.CR3,.CRW,.ARW,.SR2,.SRF,.RAF,.ORF,.RW2,.DNG,.PEF,.RWL,.SRW,.3FR,.IIQ" multiple hidden />
           <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
           <div class="dropzone-inner">
             <div class="dropzone-icon" aria-hidden="true">
@@ -41,8 +41,8 @@
               </svg>
             </div>
             <div class="dropzone-copy">
-              <strong>拖拽尼康 RAW 文件到此处，或点击选择</strong>
-              <span>支持 .NEF 与 .NRW 格式，可一次批量添加多张照片</span>
+              <strong>拖拽相机 RAW 文件到此处，或点击选择</strong>
+              <span>支持尼康 NEF/NRW · 佳能 CR2/CR3 · 索尼 ARW · 富士 RAF · 松下 RW2 · 奥林巴斯 ORF · 徕卡/通用 DNG 等</span>
             </div>
             <div class="dropzone-actions">
               <button type="button" class="btn btn-secondary btn-sm" id="pickFolderBtn">

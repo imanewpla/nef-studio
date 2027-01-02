@@ -85,15 +85,15 @@ class MainActivity : AppCompatActivity() {
         selectedUris.clear()
         var skipped = 0
         for (uri in uris) {
-            val name = NefConverter.queryDisplayName(this, uri).lowercase()
-            if (name.endsWith(".nef") || name.endsWith(".nrw")) {
+            val name = NefConverter.queryDisplayName(this, uri)
+            if (NefConverter.isSupportedRawFilename(name)) {
                 selectedUris.add(uri)
             } else {
                 skipped++
             }
         }
         if (skipped > 0) {
-            Toast.makeText(this, "已跳过 $skipped 个非尼康 RAW 文件", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "已跳过 $skipped 个不支持的非 RAW 文件", Toast.LENGTH_SHORT).show()
         }
         updateSelectionUi()
     }
@@ -112,7 +112,7 @@ class MainActivity : AppCompatActivity() {
                 if (items.isEmpty()) {
                     Toast.makeText(
                         this@MainActivity,
-                        "该文件夹中没有可预览的图片（支持 .NEF / .NRW / .JPG / .PNG / .WEBP）",
+                        "该文件夹中没有可预览的图片（支持各品牌 RAW / JPG / PNG / WEBP）",
                         Toast.LENGTH_SHORT
                     ).show()
                     return@onSuccess
@@ -371,7 +371,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSelectionUi() {
         if (selectedUris.isEmpty()) {
-            tvSelectedSummary.text = "尚未选择文件（支持 .NEF / .NRW）"
+            tvSelectedSummary.text = "尚未选择文件（支持 NEF / CR2 / CR3 / ARW / RAF / DNG 等）"
             btnConvert.isEnabled = false
             btnConvert.text = "开始转换并保存到相册"
         } else {

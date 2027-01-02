@@ -23,7 +23,19 @@ try:
 except Exception:  # pragma: no cover
     mp = None
 
-SUPPORTED_EXTENSIONS = {".nef", ".nrw"}
+SUPPORTED_EXTENSIONS = {
+    ".nef", ".nrw",          # Nikon 尼康
+    ".cr2", ".cr3", ".crw",  # Canon 佳能
+    ".arw", ".sr2", ".srf",  # Sony 索尼
+    ".raf",                  # Fujifilm 富士
+    ".orf",                  # Olympus / OM System 奥林巴斯
+    ".rw2",                  # Panasonic / Lumix 松下
+    ".dng",                  # Leica / 通用 DNG / 手机 ProRAW
+    ".pef",                  # Pentax 宾得
+    ".rwl",                  # Leica 徕卡
+    ".srw",                  # Samsung 三星
+    ".3fr", ".iiq",          # Hasselblad 哈苏 / Phase One
+}
 
 # MediaPipe FaceMesh ordered landmark subsets (478 landmarks including iris 468..477)
 _MP_FACE_OVAL = [
@@ -1381,7 +1393,7 @@ def convert_raw_to_jpeg(
     ext = src_raw.suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
         raise ValueError(
-            f"不支持的文件格式 '{ext or '无后缀'}'，请上传尼康 RAW 文件（.NEF 或 .NRW）。"
+            f"不支持的文件格式 '{ext or '无后缀'}'，请上传相机 RAW 文件（支持 NEF/CR2/CR3/ARW/RAF/ORF/RW2/DNG/PEF 等）。"
         )
 
     quality = max(1, min(100, int(options.quality)))
@@ -1409,7 +1421,7 @@ def convert_raw_to_jpeg(
                 output_color=rawpy.ColorSpace.sRGB,
             )
     except Exception as exc:
-        raise ValueError(f"无法解析该 RAW 文件，请确认是有效的尼康 NEF/NRW 文件：{exc}") from exc
+        raise ValueError(f"无法解析该 RAW 文件，请确认是有效的相机 RAW 文件：{exc}") from exc
 
     img = Image.fromarray(rgb, mode="RGB")
     orig_w, orig_h = img.size

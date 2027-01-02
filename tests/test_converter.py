@@ -66,8 +66,8 @@ def test_health_endpoint():
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "ok"
-    assert ".nef" in data["supported_extensions"]
-    assert ".nrw" in data["supported_extensions"]
+    for ext in (".nef", ".nrw", ".cr2", ".cr3", ".arw", ".raf", ".orf", ".rw2", ".dng", ".pef"):
+        assert ext in data["supported_extensions"]
 
 
 def test_compute_target_size():

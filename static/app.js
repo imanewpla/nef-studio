@@ -120,14 +120,27 @@
     }
   }
 
+  const ALL_RAW_EXTS = [
+    ".nef", ".nrw",
+    ".cr2", ".cr3", ".crw",
+    ".arw", ".sr2", ".srf",
+    ".raf",
+    ".orf",
+    ".rw2",
+    ".dng",
+    ".pef",
+    ".rwl",
+    ".srw",
+    ".3fr", ".iiq",
+  ];
+
   // Add files
   function addFiles(fileList) {
-    const allowed = [".nef", ".nrw"];
     let rejected = 0;
 
     Array.from(fileList).forEach((file) => {
       const lower = file.name.toLowerCase();
-      if (!allowed.some((ext) => lower.endsWith(ext))) {
+      if (!ALL_RAW_EXTS.some((ext) => lower.endsWith(ext))) {
         rejected += 1;
         return;
       }
@@ -141,7 +154,7 @@
     });
 
     if (rejected > 0) {
-      showToast(`已跳过 ${rejected} 个非尼康 RAW 文件（仅支持 .NEF / .NRW）`);
+      showToast(`已跳过 ${rejected} 个不支持的文件（支持 NEF/CR2/CR3/ARW/RAF/ORF/RW2/DNG 等相机 RAW）`);
     }
     renderQueue();
   }
@@ -165,7 +178,7 @@
     } else if (total === 0) {
       convertBtn.disabled = true;
       convertBtn.textContent = "开始转换";
-      convertHint.textContent = "请先添加 .NEF 或 .NRW 文件";
+      convertHint.textContent = "请先添加相机 RAW 文件（NEF/CR2/CR3/ARW/RAF/DNG 等）";
     } else if (pendingItems.length > 0) {
       convertBtn.disabled = false;
       convertBtn.textContent = `开始转换 (${pendingItems.length} 张)`;
@@ -749,7 +762,7 @@
   const folderPrevBtn = document.getElementById("folderPrevBtn");
   const folderNextBtn = document.getElementById("folderNextBtn");
 
-  const RAW_EXTS = [".nef", ".nrw"];
+  const RAW_EXTS = ALL_RAW_EXTS;
   const STD_IMG_EXTS = [".jpg", ".jpeg", ".png", ".webp"];
 
   const folderState = {
