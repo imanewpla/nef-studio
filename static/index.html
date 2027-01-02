@@ -18,7 +18,7 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <div class="brand-text">
           <h1>NEF Studio</h1>
-          <p>尼康 RAW (.NEF / .NRW) 转 JPEG</p>
+          <p>尼康 RAW (.NEF / .NRW) 转 JPEG · 超级美颜 2.0</p>
         </div>
       </div>
       <div class="topbar-meta">
@@ -64,7 +64,7 @@
 
         <div class="queue-list" id="queueList" aria-live="polite">
           <div class="empty-hint" id="emptyHint">
-            <p>所有解码与转换均在本地后端通过 LibRaw (rawpy) 完成，无云端上传，完整保留机身色彩与 EXIF 信息。</p>
+            <p>所有解码与人像精修均在本地通过 LibRaw + 478 点虹膜级网格引擎完成，无云端上传，完整保留真实肤质与 EXIF 信息。</p>
           </div>
         </div>
       </section>
@@ -142,53 +142,75 @@
 
         <div class="panel-section">
           <div class="section-head">
-            <label for="beautyRange" class="section-title">一键美颜</label>
+            <label for="beautyRange" class="section-title">超级美颜 2.0</label>
             <span class="mono-value" id="beautyValue">关闭</span>
           </div>
-          <div class="preset-row" role="group" aria-label="美颜档位">
-            <button type="button" class="chip active" data-beauty="0">关闭</button>
-            <button type="button" class="chip" data-beauty="30">1档 轻度</button>
-            <button type="button" class="chip" data-beauty="60">2档 自然</button>
-            <button type="button" class="chip" data-beauty="90">3档 精致</button>
+          <div class="preset-row" role="group" aria-label="超级美颜档位">
+            <button type="button" class="chip active" data-beauty="0" data-eye="0">关闭</button>
+            <button type="button" class="chip" data-beauty="35" data-eye="30">1档 清透</button>
+            <button type="button" class="chip" data-beauty="65" data-eye="55">2档 自然</button>
+            <button type="button" class="chip" data-beauty="88" data-eye="80">3档 精修</button>
           </div>
-          <input type="range" id="beautyRange" class="range-input" min="0" max="100" step="5" value="0" />
-          <p class="field-hint">智能识别肤色：自然磨皮、提亮红润并保留五官发丝清晰度</p>
+
+          <div class="section-head compact">
+            <label for="beautyRange" class="sub-label">祛瑕磨皮 · 沟纹胡青隐形 · 3D修容</label>
+            <span class="mono-value" id="beautyPctValue">0%</span>
+          </div>
+          <input type="range" id="beautyRange" class="range-input" min="0" max="100" step="1" value="0" />
+
+          <div class="section-head compact">
+            <span class="sub-label">肤色质感</span>
+          </div>
+          <div class="segmented" id="skinToneGroup" role="radiogroup" aria-label="肤色质感">
+            <button type="button" class="seg-btn active" data-tone="clear">清透冷白</button>
+            <button type="button" class="seg-btn" data-tone="natural">自然原肤</button>
+            <button type="button" class="seg-btn" data-tone="warm">元气红润</button>
+          </div>
+
+          <div class="section-head compact">
+            <label for="eyeBrightRange" class="sub-label">明眸亮眼 & 水润美唇</label>
+            <span class="mono-value" id="eyeBrightValue">0%</span>
+          </div>
+          <input type="range" id="eyeBrightRange" class="range-input" min="0" max="100" step="1" value="0" />
+
+          <p class="field-hint">三频段保留毛孔级磨皮：自动祛痘、消除泪沟法令纹与唇周胡青，亮眼润唇并同步匀亮颈部</p>
         </div>
 
         <div class="panel-section">
           <div class="section-head">
-            <span class="section-title">脸型塑形</span>
+            <span class="section-title">骨相脸型重塑</span>
             <span class="mono-value" id="reshapeSummary">关闭</span>
           </div>
-          <div class="preset-row" role="group" aria-label="脸型塑形预设">
+          <div class="preset-row" role="group" aria-label="骨相脸型预设">
             <button type="button" class="chip active" data-reshape="off">关闭</button>
-            <button type="button" class="chip" data-reshape="natural">自然微调</button>
-            <button type="button" class="chip" data-reshape="studio">精致上镜</button>
+            <button type="button" class="chip" data-reshape="natural">自然骨相</button>
+            <button type="button" class="chip" data-reshape="studio">上镜小V脸</button>
+            <button type="button" class="chip" data-reshape="idol">次元精致</button>
           </div>
           <div class="section-head compact">
-            <label for="slimFaceRange" class="sub-label">瘦脸</label>
+            <label for="slimFaceRange" class="sub-label">流畅瘦脸 / 头包脸</label>
             <span class="mono-value" id="slimFaceValue">0%</span>
           </div>
-          <input type="range" id="slimFaceRange" class="range-input" min="0" max="100" step="5" value="0" />
+          <input type="range" id="slimFaceRange" class="range-input" min="0" max="100" step="1" value="0" />
 
           <div class="section-head compact">
-            <label for="bigEyesRange" class="sub-label">大眼</label>
-            <span class="mono-value" id="bigEyesValue">0%</span>
-          </div>
-          <input type="range" id="bigEyesRange" class="range-input" min="0" max="100" step="5" value="0" />
-
-          <div class="section-head compact">
-            <label for="chinReshapeRange" class="sub-label">瘦下巴 / V脸</label>
+            <label for="chinReshapeRange" class="sub-label">精致小V脸 / 黄金三庭</label>
             <span class="mono-value" id="chinReshapeValue">0%</span>
           </div>
-          <input type="range" id="chinReshapeRange" class="range-input" min="0" max="100" step="5" value="0" />
+          <input type="range" id="chinReshapeRange" class="range-input" min="0" max="100" step="1" value="0" />
 
           <div class="section-head compact">
-            <label for="slimNoseRange" class="sub-label">瘦鼻 / 精致鼻翼</label>
+            <label for="bigEyesRange" class="sub-label">灵动大眼 (上眼睑提神)</label>
+            <span class="mono-value" id="bigEyesValue">0%</span>
+          </div>
+          <input type="range" id="bigEyesRange" class="range-input" min="0" max="100" step="1" value="0" />
+
+          <div class="section-head compact">
+            <label for="slimNoseRange" class="sub-label">立体瘦鼻 / 微翘鼻尖</label>
             <span class="mono-value" id="slimNoseValue">0%</span>
           </div>
-          <input type="range" id="slimNoseRange" class="range-input" min="0" max="100" step="5" value="0" />
-          <p class="field-hint">基于 468 点人脸网格的薄板样条连续塑形，流畅优化脸型比例与立体修容</p>
+          <input type="range" id="slimNoseRange" class="range-input" min="0" max="100" step="1" value="0" />
+          <p class="field-hint">478 点心形美学包络线 + 薄板样条连续骨相重塑，顺滑收紧轮廓、优化三庭比例，零凹陷不伤发丝</p>
         </div>
 
         <div class="panel-section">

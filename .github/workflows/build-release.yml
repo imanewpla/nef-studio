@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to attach built EXE/APK (optional, e.g. v1.0.0)"
+        description: "Release tag to attach built EXE/APK (optional, e.g. v2.0.0)"
         required: false
-        default: "v1.0.0"
+        default: "v2.0.0"
 
 permissions:
   contents: write
@@ -28,6 +28,9 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Build NEF-Studio.exe
         run: pyinstaller --clean --noconfirm NEF-Studio.spec
+      - name: Smoke-test frozen NEF-Studio.exe (LibRaw + OpenCV + MediaPipe 478)
+        shell: pwsh
+        run: ./dist/NEF-Studio.exe --self-test
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:

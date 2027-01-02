@@ -190,3 +190,141 @@ def test_liquify_warp_primitives():
     assert out.size == blank.size
 
 
+def test_norm_blur_prevents_boundary_halo():
+    from app.converter import _norm_blur
+
+    # Bright skin next to dark hair (weight=0 on hair): normalized blur must NOT bleed dark hair into skin
+    field = np.full((120, 160), 200.0, dtype=np.float32)
+    field[:, :60] = 15.0  # dark hair
+    weight = np.ones((120, 160), dtype=np.float32)
+    weight[:, :60] = 0.0  # hair masked out
+
+    res_direct = _norm_blur(field, weight, 15)
+    res_pyramid = _norm_blur(field, weight, 55)  # exercises ksize > 31 pyramid path
+    assert float(res_direct[60, 65]) > 198.0
+    assert float(res_pyramid[60, 65]) > 196.0
+
+
+def _make_synthetic_478_landmarks():
+    """Construct an anatomically plausible 478-point normalized face+iris landmark set for pipeline testing."""
+    from types import SimpleNamespace
+    from app.converter import _MP_FACE_OVAL, _MP_LEFT_EYE, _MP_LIPS, _MP_LIPS_INNER, _MP_RIGHT_EYE
+
+    pts = np.zeros((478, 2), dtype=np.float32)
+    # Default interior distribution around face center (0.5, 0.46)
+    angles = np.linspace(0, 2 * np.pi, 478, endpoint=False)
+    pts[:, 0] = 0.50 + 0.12 * np.cos(angles)
+    pts[:, 1] = 0.46 + 0.15 * np.sin(angles)
+
+    # Place 36-pt FACE_OVAL cleanly clockwise starting from forehead top (idx 10) through chin (idx 152)
+    n_oval = len(_MP_FACE_OVAL)
+    for i, idx in enumerate(_MP_FACE_OVAL):
+        theta = -np.pi / 2.0 + (2.0 * np.pi * i) / n_oval
+        pts[idx, 0] = 0.50 + 0.22 * np.cos(theta)
+        pts[idx, 1] = 0.45 + 0.27 * np.sin(theta)
+
+    # Forehead / nose / chin centerline
+    pts[10] = [0.50, 0.18]
+    pts[151] = [0.50, 0.24]
+    pts[9] = [0.50, 0.30]
+    pts[168] = [0.50, 0.34]
+    pts[6] = [0.50, 0.37]
+    pts[197] = [0.50, 0.41]
+    pts[195] = [0.50, 0.44]
+    pts[5] = [0.50, 0.47]
+    pts[4] = [0.50, 0.49]
+    pts[1] = [0.50, 0.50]
+    pts[2] = [0.50, 0.52]
+    pts[152] = [0.50, 0.72]
+
+    # Left & right eyes + 5-pt irises (468..472, 473..477)
+    for i, idx in enumerate(_MP_LEFT_EYE):
+        th = 2.0 * np.pi * i / len(_MP_LEFT_EYE)
+        pts[idx] = [0.40 + 0.045 * np.cos(th), 0.38 + 0.022 * np.sin(th)]
+    pts[468] = [0.40, 0.38]
+    for k, off in enumerate(([0.018, 0.0], [0.0, 0.018], [-0.018, 0.0], [0.0, -0.018]), start=469):
+        pts[k] = pts[468] + off
+
+    for i, idx in enumerate(_MP_RIGHT_EYE):
+        th = 2.0 * np.pi * i / len(_MP_RIGHT_EYE)
+        pts[idx] = [0.60 + 0.045 * np.cos(th), 0.38 + 0.022 * np.sin(th)]
+    pts[473] = [0.60, 0.38]
+    for k, off in enumerate(([0.018, 0.0], [0.0, 0.018], [-0.018, 0.0], [0.0, -0.018]), start=474):
+        pts[k] = pts[473] + off
+
+    # Outer & inner lips
+    for i, idx in enumerate(_MP_LIPS):
+        th = 2.0 * np.pi * i / len(_MP_LIPS)
+        pts[idx] = [0.50 + 0.065 * np.cos(th), 0.60 + 0.028 * np.sin(th)]
+    for i, idx in enumerate(_MP_LIPS_INNER):
+        th = 2.0 * np.pi * i / len(_MP_LIPS_INNER)
+        pts[idx] = [0.50 + 0.045 * np.cos(th), 0.60 + 0.014 * np.sin(th)]
+
+    flm = SimpleNamespace(landmark=[SimpleNamespace(x=float(p[0]), y=float(p[1])) for p in pts])
+    return SimpleNamespace(multi_face_landmarks=[flm])
+
+
+def test_portrait_studio_v2_pipeline_and_api(tmp_path: Path):
+    from app.converter import apply_portrait_studio
+
+    rng = np.random.default_rng(7)
+    canvas = np.zeros((320, 320, 3), dtype=np.uint8)
+    canvas[:, :, 0] = np.clip(212 + rng.integers(-8, 9, size=(320, 320)), 0, 255)
+    canvas[:, :, 1] = np.clip(172 + rng.integers(-8, 9, size=(320, 320)), 0, 255)
+    canvas[:, :, 2] = np.clip(150 + rng.integers(-8, 9, size=(320, 320)), 0, 255)
+    # Inject a synthetic dark spot blemish on cheek and greenish upper-lip shadow
+    canvas[145:151, 122:128] = [145, 110, 96]
+    canvas[176:184, 145:175] = [170, 152, 138]
+    img = Image.fromarray(canvas, mode="RGB")
+
+    fake_fm = MagicMock()
+    fake_fm.process.return_value = _make_synthetic_478_landmarks()
+    fake_cm = MagicMock()
+    fake_cm.__enter__.return_value = fake_fm
+    fake_cm.__exit__.return_value = None
+
+    with patch("app.converter.mp.solutions.face_mesh.FaceMesh", return_value=fake_cm):
+        for tone in ("clear", "natural", "warm"):
+            out_img, count = apply_portrait_studio(
+                img,
+                beauty_level=85,
+                skin_tone=tone,
+                eye_bright=75,
+                slim_face=58,
+                big_eyes=32,
+                chin_reshape=50,
+                slim_nose=40,
+            )
+            assert count == 1
+            assert out_img.size == img.size
+            assert not np.array_equal(np.asarray(out_img), canvas)
+
+    # Also test /api/convert endpoint accepting skin_tone & eye_bright
+    sample_nef = tmp_path / "DSC_0002.NEF"
+    _create_sample_tiff_with_nikon_exif(sample_nef)
+    with patch("app.converter.rawpy.imread", return_value=_mock_rawpy_imread(canvas)):
+        with patch("app.converter.mp.solutions.face_mesh.FaceMesh", return_value=fake_cm):
+            with sample_nef.open("rb") as f:
+                res = client.post(
+                    "/api/convert",
+                    files={"file": ("DSC_0002.NEF", f, "application/octet-stream")},
+                    data={
+                        "quality": "92",
+                        "beauty_level": "88",
+                        "skin_tone": "warm",
+                        "eye_bright": "80",
+                        "slim_face": "58",
+                        "chin_reshape": "50",
+                        "big_eyes": "32",
+                        "slim_nose": "40",
+                    },
+                )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["beauty_level"] == 88
+    assert body["skin_tone"] == "warm"
+    assert body["eye_bright"] == 80
+    assert body["faces_detected"] == 1
+
+
+

@@ -27,6 +27,8 @@ class MainActivity : AppCompatActivity() {
     private val selectedUris = mutableListOf<Uri>()
     private var quality = 92
     private var beautyLevel = 0
+    private var skinTone = "clear"
+    private var eyeBright = 0
     private var slimFace = 0
     private var bigEyes = 0
     private var chinReshape = 0
@@ -40,16 +42,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnQ92: MaterialButton
     private lateinit var btnQ82: MaterialButton
     private lateinit var rgResize: RadioGroup
+
     private lateinit var tvBeautyValue: TextView
+    private lateinit var tvBeautyPctValue: TextView
     private lateinit var seekBeauty: SeekBar
     private lateinit var btnB0: MaterialButton
-    private lateinit var btnB30: MaterialButton
-    private lateinit var btnB60: MaterialButton
-    private lateinit var btnB90: MaterialButton
+    private lateinit var btnB35: MaterialButton
+    private lateinit var btnB65: MaterialButton
+    private lateinit var btnB88: MaterialButton
+    private lateinit var btnToneClear: MaterialButton
+    private lateinit var btnToneNatural: MaterialButton
+    private lateinit var btnToneWarm: MaterialButton
+    private lateinit var tvEyeBrightValue: TextView
+    private lateinit var seekEyeBright: SeekBar
+
     private lateinit var tvReshapeSummary: TextView
     private lateinit var btnROff: MaterialButton
     private lateinit var btnRNatural: MaterialButton
     private lateinit var btnRStudio: MaterialButton
+    private lateinit var btnRIdol: MaterialButton
     private lateinit var tvSlimFaceValue: TextView
     private lateinit var seekSlimFace: SeekBar
     private lateinit var tvBigEyesValue: TextView
@@ -58,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var seekChinReshape: SeekBar
     private lateinit var tvSlimNoseValue: TextView
     private lateinit var seekSlimNose: SeekBar
+
     private lateinit var swKeepExif: SwitchMaterial
     private lateinit var swStripGps: SwitchMaterial
     private lateinit var btnConvert: MaterialButton
@@ -97,16 +109,25 @@ class MainActivity : AppCompatActivity() {
         btnQ92 = findViewById(R.id.btnQ92)
         btnQ82 = findViewById(R.id.btnQ82)
         rgResize = findViewById(R.id.rgResize)
+
         tvBeautyValue = findViewById(R.id.tvBeautyValue)
+        tvBeautyPctValue = findViewById(R.id.tvBeautyPctValue)
         seekBeauty = findViewById(R.id.seekBeauty)
         btnB0 = findViewById(R.id.btnB0)
-        btnB30 = findViewById(R.id.btnB30)
-        btnB60 = findViewById(R.id.btnB60)
-        btnB90 = findViewById(R.id.btnB90)
+        btnB35 = findViewById(R.id.btnB35)
+        btnB65 = findViewById(R.id.btnB65)
+        btnB88 = findViewById(R.id.btnB88)
+        btnToneClear = findViewById(R.id.btnToneClear)
+        btnToneNatural = findViewById(R.id.btnToneNatural)
+        btnToneWarm = findViewById(R.id.btnToneWarm)
+        tvEyeBrightValue = findViewById(R.id.tvEyeBrightValue)
+        seekEyeBright = findViewById(R.id.seekEyeBright)
+
         tvReshapeSummary = findViewById(R.id.tvReshapeSummary)
         btnROff = findViewById(R.id.btnROff)
         btnRNatural = findViewById(R.id.btnRNatural)
         btnRStudio = findViewById(R.id.btnRStudio)
+        btnRIdol = findViewById(R.id.btnRIdol)
         tvSlimFaceValue = findViewById(R.id.tvSlimFaceValue)
         seekSlimFace = findViewById(R.id.seekSlimFace)
         tvBigEyesValue = findViewById(R.id.tvBigEyesValue)
@@ -115,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         seekChinReshape = findViewById(R.id.seekChinReshape)
         tvSlimNoseValue = findViewById(R.id.tvSlimNoseValue)
         seekSlimNose = findViewById(R.id.seekSlimNose)
+
         swKeepExif = findViewById(R.id.swKeepExif)
         swStripGps = findViewById(R.id.swStripGps)
         btnConvert = findViewById(R.id.btnConvert)
@@ -138,29 +160,53 @@ class MainActivity : AppCompatActivity() {
         btnQ92.setOnClickListener { setQuality(92, false) }
         btnQ82.setOnClickListener { setQuality(82, false) }
 
+        // Super Beauty v2.0 controls
         seekBeauty.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) setBeautyLevel(progress, fromSeekBar = true)
+                if (fromUser) {
+                    beautyLevel = progress.coerceIn(0, 100)
+                    syncBeautyUi(fromSeekBar = true)
+                }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        btnB0.setOnClickListener { setBeautyLevel(0, false) }
-        btnB30.setOnClickListener { setBeautyLevel(30, false) }
-        btnB60.setOnClickListener { setBeautyLevel(60, false) }
-        btnB90.setOnClickListener { setBeautyLevel(90, false) }
+        seekEyeBright.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    eyeBright = progress.coerceIn(0, 100)
+                    syncBeautyUi(fromSeekBar = true)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
 
+        btnB0.setOnClickListener { beautyLevel = 0; eyeBright = 0; syncBeautyUi(false) }
+        btnB35.setOnClickListener { beautyLevel = 35; eyeBright = 30; syncBeautyUi(false) }
+        btnB65.setOnClickListener { beautyLevel = 65; eyeBright = 55; syncBeautyUi(false) }
+        btnB88.setOnClickListener { beautyLevel = 88; eyeBright = 80; syncBeautyUi(false) }
+
+        btnToneClear.setOnClickListener { skinTone = "clear"; syncBeautyUi(true) }
+        btnToneNatural.setOnClickListener { skinTone = "natural"; syncBeautyUi(true) }
+        btnToneWarm.setOnClickListener { skinTone = "warm"; syncBeautyUi(true) }
+
+        // Craniofacial sculpting presets & sliders
         btnROff.setOnClickListener {
-            slimFace = 0; bigEyes = 0; chinReshape = 0; slimNose = 0
+            slimFace = 0; chinReshape = 0; bigEyes = 0; slimNose = 0
             syncReshapeUi(fromSeekBar = false)
         }
         btnRNatural.setOnClickListener {
-            slimFace = 30; bigEyes = 20; chinReshape = 25; slimNose = 20
+            slimFace = 32; chinReshape = 28; bigEyes = 20; slimNose = 25
             syncReshapeUi(fromSeekBar = false)
         }
         btnRStudio.setOnClickListener {
-            slimFace = 55; bigEyes = 30; chinReshape = 45; slimNose = 35
+            slimFace = 58; chinReshape = 50; bigEyes = 32; slimNose = 40
+            syncReshapeUi(fromSeekBar = false)
+        }
+        btnRIdol.setOnClickListener {
+            slimFace = 78; chinReshape = 68; bigEyes = 48; slimNose = 55
             syncReshapeUi(fromSeekBar = false)
         }
 
@@ -212,22 +258,28 @@ class MainActivity : AppCompatActivity() {
         stylePresetButton(btnQ82, quality == 82)
     }
 
-    private fun setBeautyLevel(value: Int, fromSeekBar: Boolean) {
-        beautyLevel = value.coerceIn(0, 100)
-        tvBeautyValue.text = when (beautyLevel) {
-            0 -> "关闭"
-            30 -> "1档 轻度 (30%)"
-            60 -> "2档 自然 (60%)"
-            90 -> "3档 精致 (90%)"
-            else -> "自定义 ${beautyLevel}%"
-        }
+    private fun syncBeautyUi(fromSeekBar: Boolean) {
         if (!fromSeekBar) {
             seekBeauty.progress = beautyLevel
+            seekEyeBright.progress = eyeBright
         }
-        stylePresetButton(btnB0, beautyLevel == 0)
-        stylePresetButton(btnB30, beautyLevel == 30)
-        stylePresetButton(btnB60, beautyLevel == 60)
-        stylePresetButton(btnB90, beautyLevel == 90)
+        tvBeautyPctValue.text = "${beautyLevel}%"
+        tvEyeBrightValue.text = "${eyeBright}%"
+        tvBeautyValue.text = when {
+            beautyLevel == 0 && eyeBright == 0 -> "关闭"
+            beautyLevel == 35 && eyeBright == 30 -> "1档 清透"
+            beautyLevel == 65 && eyeBright == 55 -> "2档 自然"
+            beautyLevel == 88 && eyeBright == 80 -> "3档 精修"
+            else -> "自定义 ${beautyLevel}%"
+        }
+        stylePresetButton(btnB0, beautyLevel == 0 && eyeBright == 0)
+        stylePresetButton(btnB35, beautyLevel == 35 && eyeBright == 30)
+        stylePresetButton(btnB65, beautyLevel == 65 && eyeBright == 55)
+        stylePresetButton(btnB88, beautyLevel == 88 && eyeBright == 80)
+
+        stylePresetButton(btnToneClear, skinTone == "clear")
+        stylePresetButton(btnToneNatural, skinTone == "natural")
+        stylePresetButton(btnToneWarm, skinTone == "warm")
     }
 
     private fun syncReshapeUi(fromSeekBar: Boolean) {
@@ -242,19 +294,22 @@ class MainActivity : AppCompatActivity() {
         tvChinReshapeValue.text = "${chinReshape}%"
         tvSlimNoseValue.text = "${slimNose}%"
 
-        val isOff = slimFace == 0 && bigEyes == 0 && chinReshape == 0 && slimNose == 0
-        val isNatural = slimFace == 30 && bigEyes == 20 && chinReshape == 25 && slimNose == 20
-        val isStudio = slimFace == 55 && bigEyes == 30 && chinReshape == 45 && slimNose == 35
+        val isOff = slimFace == 0 && chinReshape == 0 && bigEyes == 0 && slimNose == 0
+        val isNatural = slimFace == 32 && chinReshape == 28 && bigEyes == 20 && slimNose == 25
+        val isStudio = slimFace == 58 && chinReshape == 50 && bigEyes == 32 && slimNose == 40
+        val isIdol = slimFace == 78 && chinReshape == 68 && bigEyes == 48 && slimNose == 55
 
         tvReshapeSummary.text = when {
             isOff -> "关闭"
-            isNatural -> "自然微调"
-            isStudio -> "精致上镜"
+            isNatural -> "自然骨相"
+            isStudio -> "上镜小V脸"
+            isIdol -> "次元精致"
             else -> "自定义"
         }
         stylePresetButton(btnROff, isOff)
         stylePresetButton(btnRNatural, isNatural)
         stylePresetButton(btnRStudio, isStudio)
+        stylePresetButton(btnRIdol, isIdol)
     }
 
     private fun stylePresetButton(btn: MaterialButton, active: Boolean) {
@@ -294,6 +349,8 @@ class MainActivity : AppCompatActivity() {
             keepExif = swKeepExif.isChecked,
             stripGps = swStripGps.isChecked,
             beautyLevel = beautyLevel,
+            skinTone = skinTone,
+            eyeBright = eyeBright,
             slimFace = slimFace,
             bigEyes = bigEyes,
             chinReshape = chinReshape,
@@ -319,7 +376,7 @@ class MainActivity : AppCompatActivity() {
 
             for ((index, uri) in urisToProcess.withIndex()) {
                 val name = NefConverter.queryDisplayName(this@MainActivity, uri)
-                tvStatus.text = "正在转换 (${index + 1}/${urisToProcess.size})：$name"
+                tvStatus.text = "正在精修转换 (${index + 1}/${urisToProcess.size})：$name"
 
                 val result = withContext(Dispatchers.IO) {
                     runCatching { NefConverter.convertUri(this@MainActivity, uri, settings) }
@@ -345,6 +402,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toneLabel(tone: String): String = when (tone) {
+        "warm" -> "元气红润"
+        "natural" -> "自然原肤"
+        else -> "清透冷白"
+    }
+
     private fun addResultCard(res: ConvertResult) {
         val view = LayoutInflater.from(this).inflate(R.layout.item_result, resultsContainer, false)
         val ivThumb = view.findViewById<ImageView>(R.id.ivThumb)
@@ -358,8 +421,17 @@ class MainActivity : AppCompatActivity() {
         }
         tvFilename.text = res.outputName
         val exifLabel = if (res.exifPreserved) "EXIF 已保留" else "无 EXIF"
-        val beautyLabel = if (res.beautyLevel > 0) " · 美颜 ${res.beautyLevel}%" else ""
-        tvDimensions.text = "${res.width}×${res.height} · ${formatSize(res.originalSize)} → ${formatSize(res.outputSize)} · $exifLabel$beautyLabel"
+        val beautyLabel = if (res.beautyLevel > 0 || res.eyeBright > 0) {
+            " · 美颜 ${res.beautyLevel}% (${toneLabel(res.skinTone)})"
+        } else {
+            ""
+        }
+        val sculptLabel = if (res.slimFace > 0 || res.chinReshape > 0 || res.bigEyes > 0 || res.slimNose > 0) {
+            " · 骨相重塑"
+        } else {
+            ""
+        }
+        tvDimensions.text = "${res.width}×${res.height} · ${formatSize(res.originalSize)} → ${formatSize(res.outputSize)} · $exifLabel$beautyLabel$sculptLabel"
         tvExif.text = res.exifSummary
 
         btnShare.setOnClickListener {

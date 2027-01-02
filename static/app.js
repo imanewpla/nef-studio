@@ -11,11 +11,19 @@
     stripGps: false,
     wbMode: "camera",
     beautyLevel: 0,
+    skinTone: "clear",
+    eyeBright: 0,
     slimFace: 0,
     bigEyes: 0,
     chinReshape: 0,
     slimNose: 0,
     isConverting: false,
+  };
+
+  const TONE_LABELS = {
+    clear: "清透冷白",
+    natural: "自然原肤",
+    warm: "元气红润",
   };
 
   // DOM Elements
@@ -50,7 +58,11 @@
   const wbBtns = document.querySelectorAll("#wbModeGroup .seg-btn");
   const beautyRange = document.getElementById("beautyRange");
   const beautyValue = document.getElementById("beautyValue");
+  const beautyPctValue = document.getElementById("beautyPctValue");
   const beautyChips = document.querySelectorAll("[data-beauty]");
+  const skinToneBtns = document.querySelectorAll("#skinToneGroup .seg-btn");
+  const eyeBrightRange = document.getElementById("eyeBrightRange");
+  const eyeBrightValue = document.getElementById("eyeBrightValue");
   const reshapeSummary = document.getElementById("reshapeSummary");
   const reshapeChips = document.querySelectorAll("[data-reshape]");
   const slimFaceRange = document.getElementById("slimFaceRange");
@@ -102,7 +114,7 @@
       const res = await fetch("/api/health");
       const data = await res.json();
       const exifLabel = data.exiftool_available ? "ExifTool 就绪" : "内置 EXIF 引擎";
-      engineStatus.textContent = `LibRaw · ${exifLabel}`;
+      engineStatus.textContent = `LibRaw · 478点美颜 · ${exifLabel}`;
     } catch {
       engineStatus.textContent = "后端未连接";
     }
@@ -222,8 +234,16 @@
         const dims = `${r.output_dimensions.width}×${r.output_dimensions.height}`;
         const sizeStr = `${formatBytes(r.original_size)} → ${formatBytes(r.output_size)}`;
         const exifBadge = r.exif_preserved ? "EXIF 已保留" : "无 EXIF";
-        const beautyBadge = r.beauty_level > 0 ? `<span>美颜 ${r.beauty_level}%</span>` : "";
-        subRow.innerHTML = `<span>${dims}</span><span>${sizeStr}</span><span>${exifBadge}</span>${beautyBadge}`;
+        const toneText = TONE_LABELS[r.skin_tone] || "清透冷白";
+        const beautyBadge =
+          r.beauty_level > 0 || r.eye_bright > 0
+            ? `<span>美颜 ${r.beauty_level}% · ${toneText}</span>`
+            : "";
+        const sculptBadge =
+          r.slim_face || r.chin_reshape || r.big_eyes || r.slim_nose
+            ? `<span>骨相重塑</span>`
+            : "";
+        subRow.innerHTML = `<span>${dims}</span><span>${sizeStr}</span><span>${exifBadge}</span>${beautyBadge}${sculptBadge}`;
         meta.appendChild(subRow);
 
         const ex = r.exif || {};
@@ -329,6 +349,8 @@
       fd.append("strip_gps", String(state.stripGps));
       fd.append("wb_mode", state.wbMode);
       fd.append("beauty_level", String(state.beautyLevel));
+      fd.append("skin_tone", state.skinTone);
+      fd.append("eye_bright", String(state.eyeBright));
       fd.append("slim_face", String(state.slimFace));
       fd.append("big_eyes", String(state.bigEyes));
       fd.append("chin_reshape", String(state.chinReshape));
@@ -417,12 +439,23 @@
       ["拍摄时间", ex.date_taken],
       ["原图尺寸", `${r.original_dimensions.width} × ${r.original_dimensions.height}`],
       ["输出尺寸", `${r.output_dimensions.width} × ${r.output_dimensions.height}`],
-      ["一键美颜", r.beauty_level > 0 ? `${r.beauty_level}%` : "关闭"],
       [
-        "脸型塑形",
-        r.slim_face || r.big_eyes || r.chin_reshape || r.slim_nose
-          ? `瘦脸 ${r.slim_face}% · 大眼 ${r.big_eyes}% · V脸 ${r.chin_reshape}% · 瘦鼻 ${r.slim_nose}%`
+        "超级美颜",
+        r.beauty_level > 0 || r.eye_bright > 0
+          ? `磨皮 ${r.beauty_level}% · ${TONE_LABELS[r.skin_tone] || "清透冷白"} · 亮眼美唇 ${r.eye_bright || 0}%`
           : "关闭",
+      ],
+      [
+        "骨相重塑",
+        r.slim_face || r.big_eyes || r.chin_reshape || r.slim_nose
+          ? `瘦脸 ${r.slim_face}% · V脸 ${r.chin_reshape}% · 大眼 ${r.big_eyes}% · 瘦鼻 ${r.slim_nose}%`
+          : "关闭",
+      ],
+      [
+        "识别人脸",
+        r.beauty_level || r.eye_bright || r.slim_face || r.big_eyes || r.chin_reshape || r.slim_nose
+          ? `${r.faces_detected || 0} 张`
+          : null,
       ],
       ["EXIF 写入", r.exif_preserved ? "已保留" : "未写入"],
     ].filter(([, val]) => val !== null && val !== undefined && val !== "");
@@ -543,31 +576,79 @@
     });
   });
 
-  // Beauty controls
-  function formatBeautyLabel(val) {
-    if (val <= 0) return "关闭";
-    if (val === 30) return "1档 轻度 (30%)";
-    if (val === 60) return "2档 自然 (60%)";
-    if (val === 90) return "3档 精致 (90%)";
-    return `自定义 ${val}%`;
+  // Super Beauty v2.0 controls
+  function formatBeautySummary(beauty, eye) {
+    if (beauty <= 0 && eye <= 0) return "关闭";
+    if (beauty === 35 && eye === 30) return "1档 清透";
+    if (beauty === 65 && eye === 55) return "2档 自然";
+    if (beauty === 88 && eye === 80) return "3档 精修";
+    return `自定义 ${beauty}%`;
   }
 
-  function setBeautyLevel(val) {
-    const n = Math.max(0, Math.min(100, Number(val) || 0));
-    state.beautyLevel = n;
-    beautyRange.value = String(n);
-    beautyValue.textContent = formatBeautyLabel(n);
+  function syncBeautyUi() {
+    beautyRange.value = String(state.beautyLevel);
+    beautyPctValue.textContent = `${state.beautyLevel}%`;
+    eyeBrightRange.value = String(state.eyeBright);
+    eyeBrightValue.textContent = `${state.eyeBright}%`;
+    beautyValue.textContent = formatBeautySummary(state.beautyLevel, state.eyeBright);
+
     beautyChips.forEach((c) => {
-      c.classList.toggle("active", Number(c.dataset.beauty) === n);
+      const cb = Number(c.dataset.beauty);
+      const ce = Number(c.dataset.eye);
+      c.classList.toggle("active", cb === state.beautyLevel && ce === state.eyeBright);
+    });
+    skinToneBtns.forEach((b) => {
+      b.classList.toggle("active", b.dataset.tone === state.skinTone);
     });
   }
 
-  beautyRange.addEventListener("input", (e) => setBeautyLevel(e.target.value));
-  beautyChips.forEach((chip) => {
-    chip.addEventListener("click", () => setBeautyLevel(chip.dataset.beauty));
+  beautyRange.addEventListener("input", (e) => {
+    state.beautyLevel = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+    syncBeautyUi();
   });
 
-  // Face reshaping controls
+  eyeBrightRange.addEventListener("input", (e) => {
+    state.eyeBright = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+    syncBeautyUi();
+  });
+
+  beautyChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      state.beautyLevel = Number(chip.dataset.beauty) || 0;
+      state.eyeBright = Number(chip.dataset.eye) || 0;
+      syncBeautyUi();
+    });
+  });
+
+  skinToneBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.skinTone = btn.dataset.tone || "clear";
+      syncBeautyUi();
+    });
+  });
+
+  // Craniofacial sculpting controls
+  const RESHAPE_PRESETS = {
+    off: { slim: 0, chin: 0, eyes: 0, nose: 0, label: "关闭" },
+    natural: { slim: 32, chin: 28, eyes: 20, nose: 25, label: "自然骨相" },
+    studio: { slim: 58, chin: 50, eyes: 32, nose: 40, label: "上镜小V脸" },
+    idol: { slim: 78, chin: 68, eyes: 48, nose: 55, label: "次元精致" },
+  };
+
+  function matchReshapePreset() {
+    for (const [key, p] of Object.entries(RESHAPE_PRESETS)) {
+      if (
+        state.slimFace === p.slim &&
+        state.chinReshape === p.chin &&
+        state.bigEyes === p.eyes &&
+        state.slimNose === p.nose
+      ) {
+        return key;
+      }
+    }
+    return null;
+  }
+
   function syncReshapeUi() {
     slimFaceRange.value = String(state.slimFace);
     slimFaceValue.textContent = `${state.slimFace}%`;
@@ -578,46 +659,22 @@
     slimNoseRange.value = String(state.slimNose);
     slimNoseValue.textContent = `${state.slimNose}%`;
 
-    const isOff = state.slimFace === 0 && state.bigEyes === 0 && state.chinReshape === 0 && state.slimNose === 0;
-    const isNatural = state.slimFace === 30 && state.bigEyes === 20 && state.chinReshape === 25 && state.slimNose === 20;
-    const isStudio = state.slimFace === 55 && state.bigEyes === 30 && state.chinReshape === 45 && state.slimNose === 35;
-
-    reshapeSummary.textContent = isOff
-      ? "关闭"
-      : isNatural
-      ? "自然微调"
-      : isStudio
-      ? "精致上镜"
-      : "自定义";
+    const matched = matchReshapePreset();
+    reshapeSummary.textContent = matched ? RESHAPE_PRESETS[matched].label : "自定义";
 
     reshapeChips.forEach((c) => {
-      const k = c.dataset.reshape;
-      c.classList.toggle(
-        "active",
-        (k === "off" && isOff) || (k === "natural" && isNatural) || (k === "studio" && isStudio)
-      );
+      c.classList.toggle("active", c.dataset.reshape === matched);
     });
   }
 
   reshapeChips.forEach((chip) => {
     chip.addEventListener("click", () => {
-      const preset = chip.dataset.reshape;
-      if (preset === "off") {
-        state.slimFace = 0;
-        state.bigEyes = 0;
-        state.chinReshape = 0;
-        state.slimNose = 0;
-      } else if (preset === "natural") {
-        state.slimFace = 30;
-        state.bigEyes = 20;
-        state.chinReshape = 25;
-        state.slimNose = 20;
-      } else if (preset === "studio") {
-        state.slimFace = 55;
-        state.bigEyes = 30;
-        state.chinReshape = 45;
-        state.slimNose = 35;
-      }
+      const p = RESHAPE_PRESETS[chip.dataset.reshape];
+      if (!p) return;
+      state.slimFace = p.slim;
+      state.chinReshape = p.chin;
+      state.bigEyes = p.eyes;
+      state.slimNose = p.nose;
       syncReshapeUi();
     });
   });

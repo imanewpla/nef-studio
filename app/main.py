@@ -36,7 +36,7 @@ atexit.register(lambda: shutil.rmtree(WORK_DIR, ignore_errors=True))
 ITEMS: dict[str, dict[str, Any]] = {}
 MAX_STORED_ITEMS = 80
 
-app = FastAPI(title="Nikon RAW 转 JPEG 工具", version="1.0.0")
+app = FastAPI(title="NEF Studio — 尼康 RAW 转 JPEG 超级美颜工作室", version="2.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -77,6 +77,8 @@ async def convert_endpoint(
     strip_gps: bool = Form(False),
     wb_mode: str = Form("camera"),
     beauty_level: int = Form(0),
+    skin_tone: str = Form("clear"),
+    eye_bright: int = Form(0),
     slim_face: int = Form(0),
     big_eyes: int = Form(0),
     chin_reshape: int = Form(0),
@@ -110,6 +112,8 @@ async def convert_endpoint(
             strip_gps=strip_gps,
             wb_mode=wb_mode,
             beauty_level=beauty_level,
+            skin_tone=skin_tone,
+            eye_bright=eye_bright,
             slim_face=slim_face,
             big_eyes=big_eyes,
             chin_reshape=chin_reshape,

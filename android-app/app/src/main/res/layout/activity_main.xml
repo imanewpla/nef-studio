@@ -43,7 +43,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="尼康 RAW (.NEF / .NRW) 转 JPEG"
+                    android:text="尼康 RAW (.NEF / .NRW) 转 JPEG · 超级美颜 2.0"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -238,7 +238,7 @@
                     android:textSize="13sp" />
             </RadioGroup>
 
-            <!-- One-Click Beauty -->
+            <!-- Super Beauty 2.0 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -250,7 +250,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="一键美颜"
+                    android:text="超级美颜 2.0"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -282,8 +282,8 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
                     android:text="关闭"
                     android:textColor="@color/accent"
                     android:textSize="11.5sp"
@@ -291,7 +291,7 @@
                     app:strokeColor="@color/accent" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnB30"
+                    android:id="@+id/btnB35"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
@@ -300,16 +300,16 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
-                    android:text="1档 轻度"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
+                    android:text="1档 清透"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp"
                     app:cornerRadius="8dp"
                     app:strokeColor="@color/border_subtle" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnB60"
+                    android:id="@+id/btnB65"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
@@ -318,8 +318,8 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
                     android:text="2档 自然"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp"
@@ -327,7 +327,7 @@
                     app:strokeColor="@color/border_subtle" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnB90"
+                    android:id="@+id/btnB88"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
@@ -335,20 +335,138 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
-                    android:text="3档 精致"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
+                    android:text="3档 精修"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp"
                     app:cornerRadius="8dp"
                     app:strokeColor="@color/border_subtle" />
             </LinearLayout>
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="祛瑕磨皮 · 沟纹胡青隐形 · 3D修容"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+                <TextView
+                    android:id="@+id/tvBeautyPctValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="0%"
+                    android:textColor="@color/accent"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
             <SeekBar
                 android:id="@+id/seekBeauty"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="0"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:text="肤色质感"
+                android:textColor="@color/text_secondary"
+                android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToneClear"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="清透冷白"
+                    android:textColor="@color/accent"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/accent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToneNatural"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="自然原肤"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/border_subtle" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToneWarm"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="元气红润"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/border_subtle" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="明眸亮眼 &amp; 水润美唇"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+                <TextView
+                    android:id="@+id/tvEyeBrightValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="0%"
+                    android:textColor="@color/accent"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+            <SeekBar
+                android:id="@+id/seekEyeBright"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:max="100"
                 android:progress="0"
                 android:progressTint="@color/accent"
@@ -357,11 +475,11 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="智能识别肤色：自然磨皮、提亮红润并保留五官发丝细节"
+                android:text="三频段保留毛孔级磨皮：自动祛痘、消除泪沟法令纹与唇周胡青，亮眼润唇并同步匀亮颈部"
                 android:textColor="@color/text_muted"
                 android:textSize="11.5sp" />
 
-            <!-- Face Reshaping -->
+            <!-- Craniofacial Sculpting -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -373,7 +491,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="脸型塑形"
+                    android:text="骨相脸型重塑"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -400,13 +518,16 @@
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
                     android:text="关闭"
                     android:textColor="@color/accent"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     app:cornerRadius="8dp"
                     app:strokeColor="@color/accent" />
 
@@ -415,13 +536,16 @@
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="自然微调"
+                    android:minWidth="0dp"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
+                    android:text="自然骨相"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     app:cornerRadius="8dp"
                     app:strokeColor="@color/border_subtle" />
 
@@ -430,12 +554,33 @@
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="精致上镜"
+                    android:minWidth="0dp"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
+                    android:text="上镜小V脸"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/border_subtle" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRIdol"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp"
+                    android:text="次元精致"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp"
                     app:cornerRadius="8dp"
                     app:strokeColor="@color/border_subtle" />
             </LinearLayout>
@@ -449,7 +594,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="瘦脸"
+                    android:text="流畅瘦脸 / 头包脸"
                     android:textColor="@color/text_secondary"
                     android:textSize="12.5sp" />
                 <TextView
@@ -479,37 +624,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="大眼"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12.5sp" />
-                <TextView
-                    android:id="@+id/tvBigEyesValue"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:text="0%"
-                    android:textColor="@color/accent"
-                    android:textSize="12.5sp" />
-            </LinearLayout>
-            <SeekBar
-                android:id="@+id/seekBigEyes"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="100"
-                android:progress="0"
-                android:progressTint="@color/accent"
-                android:thumbTint="@color/accent" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="瘦下巴 / V脸"
+                    android:text="精致小V脸 / 黄金三庭"
                     android:textColor="@color/text_secondary"
                     android:textSize="12.5sp" />
                 <TextView
@@ -539,7 +654,37 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="瘦鼻 / 精致鼻翼"
+                    android:text="灵动大眼 (上眼睑提神)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+                <TextView
+                    android:id="@+id/tvBigEyesValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="0%"
+                    android:textColor="@color/accent"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+            <SeekBar
+                android:id="@+id/seekBigEyes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="0"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="立体瘦鼻 / 微翘鼻尖"
                     android:textColor="@color/text_secondary"
                     android:textSize="12.5sp" />
                 <TextView
@@ -563,7 +708,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="基于 ML Kit 人脸轮廓的薄板样条连续塑形与 3D 立体修容，无凹坑更自然"
+                android:text="MediaPipe 478 点虹膜级网格 + 薄板样条美学包络骨相重塑，零凹坑不伤发丝"
                 android:textColor="@color/text_muted"
                 android:textSize="11.5sp" />
 
