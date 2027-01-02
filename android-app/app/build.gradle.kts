@@ -10,9 +10,9 @@ android {
     defaultConfig {
         applicationId = "com.nefstudio.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 7
-        versionName = "2.1.0"
+        targetSdk = 34
+        versionCode = 8
+        versionName = "2.1.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -22,10 +22,22 @@ android {
         noCompress += "task"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.keystore")
+            storePassword = "nefstudio2026"
+            keyAlias = "nefstudio"
+            keyPassword = "nefstudio2026"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
